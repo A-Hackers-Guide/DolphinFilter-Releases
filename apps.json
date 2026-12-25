@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.1.0",
-          "buildVersion": "42",
+          "version": "1.2.0",
+          "buildVersion": "43",
           "date": "2026-12-25",
-          "localizedDescription": "Updates itself when it opens. Text size setting for every menu. Fixes for things drawing on top of each other, especially on iPhone.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.1.0-42/DolphinFilter.ipa",
-          "size": 1407579,
+          "localizedDescription": "Liquid Glass design, haptics, notifications (movie-night recap, updates), favorites, Continue Watching, parent PIN, lifetime stats, auto-hiding controls when sideways.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.0-43/DolphinFilter.ipa",
+          "size": 1538071,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.1.0",
+      "version": "1.2.0",
       "versionDate": "2026-12-25",
-      "versionDescription": "Updates itself when it opens. Text size setting for every menu. Fixes for things drawing on top of each other, especially on iPhone.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.1.0-42/DolphinFilter.ipa",
-      "size": 1407579,
+      "versionDescription": "Liquid Glass design, haptics, notifications (movie-night recap, updates), favorites, Continue Watching, parent PIN, lifetime stats, auto-hiding controls when sideways.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.0-43/DolphinFilter.ipa",
+      "size": 1538071,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
