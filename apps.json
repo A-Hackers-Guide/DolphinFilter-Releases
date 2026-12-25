@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.2.0",
-          "buildVersion": "43",
+          "version": "1.2.1",
+          "buildVersion": "44",
           "date": "2026-12-25",
-          "localizedDescription": "Liquid Glass design, haptics, notifications (movie-night recap, updates), favorites, Continue Watching, parent PIN, lifetime stats, auto-hiding controls when sideways.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.0-43/DolphinFilter.ipa",
-          "size": 1538071,
+          "localizedDescription": "Updating now works from inside SideHub: tap Update, then Open SideHub and paste the copied link.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.1-44/DolphinFilter.ipa",
+          "size": 1548209,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.2.0",
+      "version": "1.2.1",
       "versionDate": "2026-12-25",
-      "versionDescription": "Liquid Glass design, haptics, notifications (movie-night recap, updates), favorites, Continue Watching, parent PIN, lifetime stats, auto-hiding controls when sideways.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.0-43/DolphinFilter.ipa",
-      "size": 1538071,
+      "versionDescription": "Updating now works from inside SideHub: tap Update, then Open SideHub and paste the copied link.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.1-44/DolphinFilter.ipa",
+      "size": 1548209,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
