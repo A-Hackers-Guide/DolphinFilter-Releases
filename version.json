@@ -1,1 +1,14 @@
-{}
+{
+  "version": "1.1.0",
+  "build": 42,
+  "notes": "Updates itself when it opens. Text size setting for every menu. Fixes for things drawing on top of each other, especially on iPhone.",
+  "date": "2026-12-25",
+  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.1.0-42/DolphinFilter-mac.zip",
+  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.1.0-42/DolphinFilter.ipa",
+  "page": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest",
+  "filter": {
+    "build": 42,
+    "js": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/dolphin-watch.js",
+    "config": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/filter-config.json"
+  }
+}

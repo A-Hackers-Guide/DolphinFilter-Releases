@@ -1,0 +1,42 @@
+{
+  "name": "DolphinFilter",
+  "identifier": "com.ahackersguide.dolphinfilter.source",
+  "subtitle": "Family movie night: swears become dolphins",
+  "iconURL": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/icon.png",
+  "website": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases",
+  "tintColor": "#2173F2",
+  "apps": [
+    {
+      "name": "DolphinFilter",
+      "bundleIdentifier": "com.ahackersguide.dolphinfilter",
+      "developerName": "A-Hackers-Guide",
+      "subtitle": "Family filter for streaming",
+      "localizedDescription": "Watch your streaming services with a family filter: swears in the captions become a dolphin chirp, and scenes the captions describe are covered by dolphins. Works with 68 services. Locked (DRM) video is never touched.",
+      "iconURL": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/icon.png",
+      "tintColor": "#2173F2",
+      "category": "entertainment",
+      "screenshotURLs": [],
+      "versions": [
+        {
+          "version": "1.1.0",
+          "buildVersion": "42",
+          "date": "2026-12-25",
+          "localizedDescription": "Updates itself when it opens. Text size setting for every menu. Fixes for things drawing on top of each other, especially on iPhone.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.1.0-42/DolphinFilter.ipa",
+          "size": 1407579,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "version": "1.1.0",
+      "versionDate": "2026-12-25",
+      "versionDescription": "Updates itself when it opens. Text size setting for every menu. Fixes for things drawing on top of each other, especially on iPhone.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.1.0-42/DolphinFilter.ipa",
+      "size": 1407579,
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}

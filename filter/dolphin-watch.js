@@ -1,0 +1,1567 @@
+/* DolphinFilter live filter for streaming sites.
+ *
+ * Runs inside the streaming page (every frame). It never touches the protected video or audio data:
+ * it reads the service's own caption files, works out exactly when each bad word is spoken, and then
+ * controls the player like a remote would - mute + dolphin chirp, clean captions, cover or skip scenes.
+ *
+ * Caption sources, best first:
+ *   1. the player's built-in text tracks (Apple HLS)        - exact media timing
+ *   2. caption files the player downloads (VTT/TTML/SRT/YouTube json3) - timing checked against what's shown
+ *   3. captions drawn on screen (any player)                - fallback, with "surprise rewind"
+ */
+(() => {
+  'use strict';
+  if (window.__DFW__) return;
+  const CFG0 = window.__DFW_CONFIG__ || {};
+  try { delete window.__DFW_CONFIG__; } catch (e) { window.__DFW_CONFIG__ = undefined; }
+  const TOKEN = CFG0.token || '';
+  const CFG = Object.assign({
+    enabled: true, chirp: true, chirpVolume: 1, cleanCaptions: true, hideCaptions: false,
+    censorPage: true, safetyDelay: true, holdSeconds: 6, wholeLine: false, pad: 0.3,
+    rewindSeconds: 1.6, scenes: [], noPip: true, theater: true,
+  }, CFG0);
+  const IS_TOP = window === window.top;
+  // wrapped built-ins still look like the originals (some players refuse to run when they see a wrapper)
+  const _fnStr = Function.prototype.toString;
+  const disguised = new WeakMap();
+  const disguise = (fn, orig) => { try { disguised.set(fn, orig); Object.defineProperty(fn, 'name', { value: orig.name, configurable: true }); Object.defineProperty(fn, 'length', { value: orig.length, configurable: true }); } catch (e) {} return fn; };
+  if (!(CFG.off || []).includes('tostring')) try {
+    const ts = function toString() { return _fnStr.call(disguised.get(this) || this); };
+    disguised.set(ts, _fnStr);
+    Object.defineProperty(Function.prototype, 'toString', { value: ts, configurable: true, writable: true });
+  } catch (e) {}
+  const OFF = (k) => (CFG.off || []).indexOf(k) >= 0;   // debugging: turn single hooks off
+  const now = () => performance.now() / 1000;
+
+  // ------------------------------------------------------------------ messaging to the app
+  const post = (type, data = {}) => {
+    try { window.webkit.messageHandlers.dfw.postMessage(Object.assign({ type, top: IS_TOP, host: location.host }, data)); } catch (e) {}
+  };
+  const logEv = (msg) => post('log', { msg });
+  if (CFG.debug) {
+    window.addEventListener('error', (e) => post('jserr', { msg: String(e.message).slice(0, 200), file: String(e.filename || '').slice(-80), line: e.lineno }));
+    window.addEventListener('unhandledrejection', (e) => post('jserr', { msg: 'rejection: ' + String(e.reason && (e.reason.stack || e.reason.message) || e.reason).slice(0, 300) }));
+  }
+
+  // ------------------------------------------------------------------ word matcher (port of pipeline/words.py)
+  const buildMatcher = () => {
+    const tokRe = new RegExp(CFG.token_re || "[^a-z0-9'*\\-]+", 'g');
+    const norm = (w) => {
+      w = String(w).toLowerCase().replace(/[\u2019\u2018]/g, "'").trim().replace(tokRe, '').replace(/-/g, '');
+      return w.replace(/^'+|'+$/g, '');
+    };
+    const allow = new Set((CFG.allow || []).map(String));
+    const allowPhrases = (CFG.allow_phrases || []).map((p) => p.map(String));
+    const exact = new Map(), prefixes = [], phrases = [];
+    const roots = new Set();
+    for (const [cat, info] of Object.entries(CFG.categories || {})) {
+      if ((info.on === false && !(CFG.catsOn || []).includes(cat)) || (CFG.catsOff || []).includes(cat)) continue;
+      for (let entry of info.words || []) {
+        if (!entry.includes(':')) entry = 'exact:' + entry;
+        let [kind, text] = [entry.slice(0, entry.indexOf(':')), entry.slice(entry.indexOf(':') + 1).trim().toLowerCase()];
+        if (!text) continue;
+        if (kind === 'phrase') {
+          const toks = [], bleep = [];
+          for (const raw of text.split(/\s+/)) {
+            bleep.push(raw.startsWith('[') && raw.endsWith(']'));
+            toks.push(norm(raw.replace(/^\[+|\]+$/g, '')));
+          }
+          if (!bleep.some(Boolean)) bleep.fill(true);
+          if (toks.length === 1) { exact.set(toks[0], { cat, text: toks[0] }); roots.add(toks[0]); }
+          else { phrases.push({ cat, toks, bleep }); toks.forEach((t, i) => bleep[i] && roots.add(t)); }
+          continue;
+        }
+        const t = norm(text);
+        roots.add(t);
+        if (kind === 'prefix') prefixes.push({ cat, text: t }); else exact.set(t, { cat, text: t });
+      }
+    }
+    prefixes.sort((a, b) => b.text.length - a.text.length);
+    phrases.sort((a, b) => b.toks.length - a.toks.length);
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // quick "could this text contain anything?" test so we skip most page text instantly
+    const pre = roots.size ? new RegExp([...roots].filter(Boolean).map(esc).join('|') + '|\\*', 'i') : /\*/;
+    const allowHit = (w) => { for (const a of allow) if (w.includes(a)) return true; return false; };
+
+    const matchWord = (raw) => {
+      const w = norm(raw);
+      if (!w) return null;
+      if (w.includes('*') && /^[a-z]{0,3}\*+[a-z]{0,4}$/.test(w) && /[a-z]/.test(w)) return { cat: 'strong', text: w };
+      if (allow.has(w)) return null;
+      if (exact.has(w)) return exact.get(w);
+      const base = w.endsWith("'s") ? w.slice(0, -2) : w;
+      if (exact.has(base)) return exact.get(base);
+      for (const r of prefixes) {
+        if (w.startsWith(r.text)) return r;
+        if (r.text.length >= 4 && w.includes(r.text) && !allowHit(w)) return r;
+      }
+      return null;
+    };
+    const tokEq = (a, b) => a === b || (a.endsWith("'s") ? a.slice(0, -2) : a) === (b.endsWith("'s") ? b.slice(0, -2) : b);
+
+    /** text -> [{cs, ce, word, cat}] character ranges of bad words */
+    // YouTube auto-captions print a bleeped swear as "[ __ ]"; other services use "[bleep]" / "[censored]"
+    const BLEEP_RE = /\[\s*_{2,}\s*\]|\[\s*(?:bleep(?:ed|s|ing)?|censored|expletive|beep|bleeps)\s*\]|\(\s*(?:bleep|beep)\s*\)/gi;
+    const find = (text) => {
+      if (!text) return [];
+      if (BLEEP_RE.test(text)) {
+        BLEEP_RE.lastIndex = 0;
+        const out = [], seen = []; let mm;
+        while ((mm = BLEEP_RE.exec(text))) { out.push({ cs: mm.index, ce: mm.index + mm[0].length, word: '[bleep]', cat: 'strong', ti: -1 }); seen.push([mm.index, mm.index + mm[0].length]); }
+        BLEEP_RE.lastIndex = 0;
+        // blank them out and match the rest normally (keeps positions)
+        let rest = text;
+        for (const [a, b] of seen) rest = rest.slice(0, a) + ' '.repeat(b - a) + rest.slice(b);
+        return out.concat(find(rest)).sort((a, b) => a.cs - b.cs);
+      }
+      if (!pre.test(text)) return [];
+      const toks = [];
+      const re = /\S+/g; let m;
+      while ((m = re.exec(text))) toks.push({ raw: m[0], cs: m.index, ce: m.index + m[0].length, n: norm(m[0]) });
+      const used = new Set(), hits = [];
+      for (const ap of allowPhrases) {
+        for (let i = 0; i + ap.length <= toks.length; i++) {
+          if (ap.every((t, k) => toks[i + k].n.replace(/'/g, '') === t)) for (let k = 0; k < ap.length; k++) used.add(i + k);
+        }
+      }
+      for (const r of phrases) {
+        for (let i = 0; i + r.toks.length <= toks.length; i++) {
+          let ok = true;
+          for (let k = 0; k < r.toks.length; k++) if (used.has(i + k) || !tokEq(toks[i + k].n, r.toks[k])) { ok = false; break; }
+          if (!ok) continue;
+          r.toks.forEach((_, k) => { used.add(i + k); if (r.bleep[k]) hits.push({ cs: toks[i + k].cs, ce: toks[i + k].ce, word: toks[i + k].n, cat: r.cat, ti: i + k }); });
+        }
+      }
+      toks.forEach((t, i) => {
+        if (used.has(i)) return;
+        const r = matchWord(t.raw);
+        if (r) hits.push({ cs: t.cs, ce: t.ce, word: t.n, cat: r.cat, ti: i });
+      });
+      return hits.sort((a, b) => a.cs - b.cs);
+    };
+    const censor = (text) => {
+      const hits = find(text);
+      if (!hits.length) return text;
+      let out = '', p = 0;
+      for (const h of hits) {
+        // keep leading/trailing punctuation of the token, replace the word itself
+        const tok = text.slice(h.cs, h.ce);
+        const lead = tok.match(/^[^A-Za-z0-9*]*/)[0], trail = tok.match(/[^A-Za-z0-9*]*$/)[0];
+        out += text.slice(p, h.cs) + lead + '\u{1F42C}' + trail;
+        p = h.ce;
+      }
+      return out + text.slice(p);
+    };
+    return { find, censor, norm, pre };
+  };
+  let M = buildMatcher();
+
+  // ------------------------------------------------------------------ cue store
+  // cue: {s, e, text, src, words?: [{t, e, w}]}; windows: {s, e, src, word, cat}
+  const S = {
+    cues: [], keys: new Set(), windows: [], sources: {}, // src -> {kind, offset, exact, calibrated, obs: []}
+    stats: { muted: 0, lines: 0, chirps: 0, rewinds: 0, covered: 0, skipped: 0 },
+  };
+  const src = (key, kind, exactTiming) => {
+    if (!S.sources[key]) S.sources[key] = { kind, offset: 0, exact: !!exactTiming, calibrated: !!exactTiming, obs: [], cues: 0, maxEnd: 0 };
+    return S.sources[key];
+  };
+  const normText = (t) => String(t).toLowerCase().replace(/\u{1F42C}/gu, '').replace(/[^a-z0-9]+/g, '');
+
+  // Captions for the deaf describe sounds: use them to see scenes coming (works even when the picture is locked)
+  const SDH = {
+    sexual: /\[[^\]]*\b(moan(?:s|ing)?|pant(?:s|ing)|sexual|orgasm\w*|sex|thrust\w*|bed\s*creak\w*|passionate(?:ly)?\s+kiss\w*|making\s+love|grunting\s+rhythmically|kissing\s+(?:loudly|passionately))\b[^\]]*\]|\([^)]*\b(moan(?:s|ing)?|panting|sexual|orgasm\w*)\b[^)]*\)/i,
+    gore: /\[[^\]]*\b(bones?\s+(?:crunch|crack|snap)\w*|flesh\s+(?:tear|rip)\w*|squelch\w*|gor(?:e|y)|dismember\w*|decapitat\w*|entrails|intestines|gushing\s+blood|blood\s+(?:spurt|splatter|gush)\w*|skin\s+rip\w*)\b[^\]]*\]/i,
+  };
+  S.autoScenes = [];
+  function sdhScene(c) {
+    if (!CFG.autoScenes) return;
+    for (const [kind, re] of Object.entries(SDH)) {
+      if (!re.test(c.text)) continue;
+      if ((CFG.autoKinds || ['sexual', 'gore']).indexOf(kind) < 0) continue;
+      const s = c.s - 1.5, e = c.e + 2.5;
+      const near = S.autoScenes.find((x) => x.src === c.src && x.kind === kind && s <= x.e + 6 && e >= x.s - 6);
+      if (near) { near.s = Math.min(near.s, s); near.e = Math.max(near.e, e); }
+      else S.autoScenes.push({ s, e, kind, src: c.src, auto: true });
+    }
+  }
+
+  function addCue(c) {
+    c.text = String(c.text || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+    if (!c.text || !(c.e > c.s) || !isFinite(c.s)) return;
+    if (!c.at) c.at = now();
+    const k = c.src + '|' + c.s.toFixed(2) + '|' + c.text.slice(0, 24);
+    if (S.keys.has(k)) return;
+    S.keys.add(k);
+    c.norm = normText(c.text);
+    S.cues.push(c);
+    const so = S.sources[c.src];
+    so.cues++; so.maxEnd = Math.max(so.maxEnd, c.e);
+    S.stats.lines++;
+    sdhScene(c);
+    for (const h of M.find(c.text)) {
+      let ws, we;
+      if (c.words && c.words.length) {           // word-timed captions: exact
+        const w = c.words.find((x) => x.cs <= h.cs && h.cs < x.ce) || c.words[Math.max(0, Math.min(c.words.length - 1, h.ti || 0))];
+        ws = w.t; we = w.e;
+      } else if (CFG.wholeLine) {
+        ws = c.s; we = c.e;
+      } else {                                     // spread the line over its time, by characters
+        const L = Math.max(1, c.text.length), d = c.e - c.s;
+        ws = c.s + d * (h.cs / L); we = c.s + d * (h.ce / L);
+        const slack = Math.min(0.6, 0.08 * d + 0.15); // uneven speech inside a line
+        ws -= slack; we += slack;
+      }
+      const pad = CFG.pad;
+      S.windows.push({ s: Math.max(c.s - 0.25, ws - pad), e: Math.min(c.e + 0.35, we + pad) + 0.0, src: c.src, word: h.word, cat: h.cat, cue: c });
+    }
+    S.windows.sort((a, b) => a.s - b.s);
+    // clean the text of native cues in place so the shown captions are clean too
+    if (c.vtt && CFG.cleanCaptions) { try { const cl = M.censor(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
+  }
+
+  /** word lists changed (e.g. a per-channel rule): rebuild the matcher and every scheduled dolphin */
+  function rematch() {
+    M = buildMatcher();
+    const old = S.cues; S.cues = []; S.keys = new Set(); S.windows = []; S.autoScenes = [];
+    for (const k of Object.keys(S.sources)) { S.sources[k].cues = 0; }
+    S.stats.lines = 0;
+    for (const c of old) { delete c.norm; addCue(c); }
+  }
+
+  /** the site moved to another video without reloading (next episode, up-next): forget the old show's captions */
+  let navKey = location.pathname + location.search.replace(/[?&](t|start|time)=[^&]*/g, '');
+  setInterval(() => {
+    const k = location.pathname + location.search.replace(/[?&](t|start|time)=[^&]*/g, '');
+    if (k === navKey) return;
+    navKey = k;
+    const keep = S.cues.filter((c) => c.src.startsWith('yt:') || now() - c.at < 4);
+    S.cues = []; S.keys = new Set(); S.windows = []; S.autoScenes = [];
+    for (const key of Object.keys(S.sources)) {
+      if (!keep.some((c) => c.src === key)) delete S.sources[key];
+      else { S.sources[key].cues = 0; if (!S.sources[key].exact) { S.sources[key].calibrated = false; S.sources[key].obs = []; } }
+    }
+    S.stats.lines = 0;
+    for (const c of keep) { delete c.norm; addCue(c); }
+    post('nav', { kept: keep.length });
+  }, 700);
+
+  // ------------------------------------------------------------------ caption file parsers
+  const tsec = (h, m, s, ms) => (+h || 0) * 3600 + (+m || 0) * 60 + (+s || 0) + (+ms || 0) / 1000;
+  function parseVTT(txt, key, out) {
+    let map = 0;
+    const tm = txt.match(/X-TIMESTAMP-MAP=([^\n]+)/);
+    if (tm) {
+      const mp = tm[1].match(/MPEGTS:(\d+)/), lc = tm[1].match(/LOCAL:(?:(\d+):)?(\d+):(\d+)[.,](\d+)/);
+      if (mp) map = (+mp[1]) / 90000 - (lc ? tsec(lc[1], lc[2], lc[3], lc[4].padEnd(3, '0').slice(0, 3)) : 0);
+    }
+    const so = src(key, 'vtt', false);
+    if (tm) { so.tsMap = true; so.tsMapVal = map; }
+    const re = /(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})[^\n]*\n([\s\S]*?)(?:\n\s*\n|$)/g;
+    let m, n = 0;
+    while ((m = re.exec(txt.replace(/\r/g, '')))) {
+      const cs = tsec(m[1], m[2], m[3], m[4].padEnd(3, '0')) + map, ce = tsec(m[5], m[6], m[7], m[8].padEnd(3, '0')) + map;
+      if (out) out.push([cs, ce]);
+      addCue({ s: cs, e: ce, text: m[9], src: key });
+      n++;
+    }
+    return n;
+  }
+  function parseTTML(txt, key) {
+    let doc;
+    try { doc = new DOMParser().parseFromString(txt, 'application/xml'); } catch (e) { return 0; }
+    const root = doc.documentElement;
+    if (!root || root.nodeName === 'parsererror') return 0;
+    const attr = (el, name) => el.getAttribute(name) || el.getAttribute('ttp:' + name) ||
+      el.getAttributeNS('http://www.w3.org/ns/ttml#parameter', name);
+    const tick = parseFloat(attr(root, 'tickRate')) || 10000000;
+    const fps = parseFloat(attr(root, 'frameRate')) || 30;
+    const tt = (v) => {
+      if (!v) return NaN;
+      let m;
+      if ((m = v.match(/^(\d+):(\d{2}):(\d{2})(?:[.,](\d+))?$/))) return tsec(m[1], m[2], m[3], ((m[4] || '0') + '000').slice(0, 3));
+      if ((m = v.match(/^(\d+):(\d{2}):(\d{2}):(\d+)(?:\.\d+)?$/))) return tsec(m[1], m[2], m[3]) + (+m[4]) / fps;
+      if ((m = v.match(/^([\d.]+)(h|m|s|ms|f|t)$/))) {
+        const x = parseFloat(m[1]);
+        return { h: x * 3600, m: x * 60, s: x, ms: x / 1000, f: x / fps, t: x / tick }[m[2]];
+      }
+      return NaN;
+    };
+    const ps = doc.getElementsByTagNameNS('*', 'p');
+    if (!ps.length) return 0;
+    src(key, 'ttml', false);
+    let n = 0;
+    for (const p of ps) {
+      let b = tt(p.getAttribute('begin')), e = tt(p.getAttribute('end'));
+      if (!isFinite(e)) { const d = tt(p.getAttribute('dur')); if (isFinite(d)) e = b + d; }
+      // inherit an offset from a parent <div begin=..>
+      let par = p.parentElement, off = 0;
+      while (par && par !== root) { const pb = tt(par.getAttribute && par.getAttribute('begin')); if (isFinite(pb)) off += pb; par = par.parentElement; }
+      if (!isFinite(b) || !isFinite(e)) continue;
+      const clone = p.cloneNode(true);
+      for (const br of clone.getElementsByTagNameNS('*', 'br')) br.replaceWith(doc.createTextNode(' '));
+      addCue({ s: b + off, e: e + off, text: clone.textContent, src: key });
+      n++;
+    }
+    return n;
+  }
+  function parseJSON3(obj, key) {
+    if (!obj || !Array.isArray(obj.events)) return 0;
+    src(key, 'youtube', /^yt:/.test(key));   // YouTube's own caption times are on the player's clock
+    let n = 0;
+    for (const ev of obj.events) {
+      if (!ev.segs || ev.tStartMs == null) continue;
+      const s = ev.tStartMs / 1000, e = s + (ev.dDurationMs || 2000) / 1000;
+      let text = '', words = [];
+      ev.segs.forEach((sg, i) => {
+        const t = s + (sg.tOffsetMs || 0) / 1000;
+        const cs = text.length;
+        text += sg.utf8 || '';
+        words.push({ t, cs, ce: text.length });
+      });
+      words = words.filter((w) => text.slice(w.cs, w.ce).trim());
+      words.forEach((w, i) => { w.e = i + 1 < words.length ? Math.max(w.t + 0.15, words[i + 1].t) : e; w.t -= 0.05; });
+      if (text.trim() === '' || text === '\n') continue;
+      addCue({ s, e, text, src: key, words: words.length > 1 ? words : null });
+      n++;
+    }
+    return n;
+  }
+  // which caption source a URL belongs to; YouTube captions are kept per video (previews and the next video fetch theirs too)
+  function subKey(url) {
+    try {
+      const u = new URL(url, location.href);
+      if (/timedtext/.test(u.pathname) && u.searchParams.get('v')) return 'yt:' + u.searchParams.get('v');
+      return u.host + u.pathname.replace(/[^/]*$/, '');
+    } catch (e) { return 'file'; }
+  }
+  function currentYouTubeId() {
+    if (!/youtube\.com|youtube-nocookie\.com|youtu\.be/.test(location.host)) return '';
+    try { const p = document.getElementById('movie_player'); const d = p && p.getVideoData && p.getVideoData(); if (d && d.video_id) return d.video_id; } catch (e) {}
+    const m = /[?&]v=([\w-]{6,})/.exec(location.search) || /\/(?:shorts|embed|live)\/([\w-]{6,})/.exec(location.pathname);
+    return m ? m[1] : '';
+  }
+  function sniffAndParse(text, url) {
+    if (!text || text.length < 10) return;
+    const head = text.slice(0, 600);
+    const key = subKey(url);
+    let n = 0;
+    try {
+      if (/^\uFEFF?WEBVTT/.test(head) || /\n\d{1,2}:\d{2}[.,]\d{3}\s*-->/.test(head)) n = parseVTT(text, key);
+      else if (/<tt[\s>]/.test(text.slice(0, 4000))) n = parseTTML(text, key);
+      else if (/^\s*\{/.test(head) && /"events"\s*:/.test(text.slice(0, 20000))) n = parseJSON3(JSON.parse(text), key);
+      else if (/^\s*\d+\s*\n\d{2}:\d{2}:\d{2},\d{3}\s*-->/.test(head)) n = parseVTT(text, key);
+      else if (/<tt[\s>]/.test(text)) {           // TTML inside MP4 fragments (stpp)
+        const xs = text.match(/<\?xml[\s\S]*?<\/tt>|<tt[\s>][\s\S]*?<\/tt>/g) || [];
+        xs.forEach((x) => { n += parseTTML(x, key); });
+      }
+    } catch (e) { logEv('caption parse error ' + e); }
+    if (n) post('captions', { source: key, lines: n, kind: S.sources[key] && S.sources[key].kind });
+  }
+  const looksLikeSubs = (url, ctype) =>
+    /\.(vtt|webvtt|ttml|ttml2|dfxp|srt|xml)(\?|$)|timedtext|subtitle|caption|\/subs?\/|texttrack|imsc|\.m4s.*(text|sub)/i.test(url || '') ||
+    /vtt|ttml|dfxp|xml|subrip/i.test(ctype || '');
+
+  // ------------------------------------------------------------------ caption prefetch from the stream's playlist
+  // HLS/DASH players list their caption files in the playlist even when CC is off. We fetch the English ones
+  // (plain text, never locked) and read the whole show ahead. Timing is fitted to the playlist's segment clock.
+  const PRE = { lists: new Map(), seenManifests: new Set() };
+  const _fetch0 = window.fetch;
+  const preGet = (u) => _fetch0.call(window, u, { credentials: 'include' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); });
+  function onManifest(text, url) {
+    if (!CFG.autoCaptions || !text || PRE.seenManifests.has(url)) return;
+    PRE.seenManifests.add(url);
+    try {
+      if (/#EXT-X-MEDIA:[^\n]*TYPE=SUBTITLES/.test(text)) {
+        const subs = text.split(/\r?\n/).filter((l) => /^#EXT-X-MEDIA:.*TYPE=SUBTITLES/.test(l) && /URI="/.test(l));
+        const en = subs.filter((l) => /LANGUAGE="en/i.test(l) && !/FORCED=YES/i.test(l));
+        const pick = en.find((l) => /describes-music-and-sound|SDH|CC/i.test(l)) || en[0];
+        if (pick) preList(new URL(pick.match(/URI="([^"]+)"/)[1], url).href);
+      } else if (/<MPD[\s>]/.test(text)) {
+        const doc = new DOMParser().parseFromString(text, 'application/xml');
+        for (const as of doc.getElementsByTagName('AdaptationSet')) {
+          const mime = (as.getAttribute('mimeType') || '') + ' ' + (as.getAttribute('contentType') || '');
+          const lang = as.getAttribute('lang') || '';
+          if (!/text|vtt|ttml/i.test(mime) || !/^en/i.test(lang)) continue;
+          const roles = [...as.getElementsByTagName('Role')].map((r) => r.getAttribute('value')).join(' ');
+          if (/forced/i.test(roles)) continue;
+          const rep = as.getElementsByTagName('Representation')[0];
+          const base = (rep && rep.getElementsByTagName('BaseURL')[0]) || as.getElementsByTagName('BaseURL')[0];
+          const tmpl = as.getElementsByTagName('SegmentTemplate').length || (rep && rep.getElementsByTagName('SegmentTemplate').length);
+          if (base && !tmpl) {   // one caption file for the whole show
+            const mpdBase = doc.getElementsByTagName('BaseURL')[0];
+            const u = new URL(base.textContent.trim(), mpdBase && mpdBase !== base ? new URL(mpdBase.textContent.trim(), url) : url).href;
+            preGet(u).then((t) => { sniffAndParse(t, u); post('prefetch', { kind: 'dash', lines: S.stats.lines }); }).catch(() => {});
+            break;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+  async function preList(u) {
+    if (PRE.lists.has(u)) return;
+    const L = { segs: [], fetched: new Set(), key: 'pre:' + u.replace(/[?#].*$/, '').replace(/[^/]*$/, ''), cons: [], busy: 0 };
+    PRE.lists.set(u, L);
+    try {
+      const txt = await preGet(u);
+      if (/#EXT-X-KEY:(?!.*METHOD=NONE)/.test(txt)) return;
+      let t = 0, d = 0;
+      for (const raw of txt.split(/\r?\n/)) {
+        const l = raw.trim();
+        if (l.startsWith('#EXTINF:')) d = parseFloat(l.slice(8));
+        else if (l && !l.startsWith('#')) { L.segs.push({ s: t, e: t + d, u: new URL(l, u).href }); t += d; }
+      }
+      if (L.segs.length === 1 && L.segs[0].e - L.segs[0].s > 600) L.single = true;   // one file for the whole show
+      post('prefetch', { kind: 'hls', segments: L.segs.length });
+    } catch (e) {}
+  }
+  // the offset that puts every caption inside the playlist segment it came from
+  function preFit(L) {
+    let lo = -1e9, hi = 1e9;
+    for (const [segS, segE, cs, ce] of L.cons) { lo = Math.max(lo, segS - ce); hi = Math.min(hi, segE - cs); }
+    if (!(hi >= lo)) return null;
+    const so = S.sources[L.key];
+    const m = (so && so.tsMapVal) || 0;
+    // likely clocks first: as written, without the MPEG-TS header, or with the usual 1.4 s / 10 s stream start
+    const cands = [0, -m, -m + 1.4, -m + 10, 1.4, -1.4, 10, -10];
+    for (const c of cands) if (c >= lo - 0.05 && c <= hi + 0.05) return { off: c, width: hi - lo, snapped: true };
+    return { off: (lo + hi) / 2, width: hi - lo };
+  }
+  setInterval(() => {
+    if (!CFG.autoCaptions || !CFG.enabled || !PRE.lists.size) return;
+    const v = mainVideo();
+    const t = v ? v.currentTime : 0;
+    if (v && /^https?:/.test(v.currentSrc || '') && /\.m3u8|mpegurl/i.test(v.currentSrc)) return;   // Safari-style player: its own tracks are exact
+    for (const L of PRE.lists.values()) {
+      if (!L.segs.length) continue;
+      if (Object.entries(S.sources).some(([k, so]) => k !== L.key && so.cues > 0 && (so.exact || so.calibrated) && trusted(k))) continue;   // the player's own captions are here
+      // near playback first (for the fit), then up to 5 minutes ahead
+      const want = L.segs.filter((sg) => !L.fetched.has(sg.u) && (L.single || (sg.e > t - 10 && sg.s < t + 300)));
+      want.sort((a, b) => Math.abs(a.s - t) - Math.abs(b.s - t));
+      while (L.busy < 3 && want.length) {
+        const sg = want.shift();
+        L.fetched.add(sg.u); L.busy++;
+        preGet(sg.u).then((txt) => {
+          const got = [];
+          if (/^\uFEFF?WEBVTT/.test(txt.slice(0, 50))) parseVTT(txt, L.key, got); else sniffAndParse(txt, sg.u);
+          if (!L.single) for (const [cs, ce] of got) L.cons.push([sg.s, sg.e, cs, ce]);
+          const so = S.sources[L.key];
+          if (so && !L.single && L.cons.length >= 6) {
+            const f = preFit(L);
+            if (f) { so.offset = f.off; if ((f.snapped || f.width < 1.2) && !so.calibrated) { so.calibrated = true; post('calibrated', { source: L.key, offset: +f.off.toFixed(2), how: 'playlist' }); } }
+          } else if (so && L.single) { so.calibrated = true; }
+        }).catch(() => {}).finally(() => { L.busy--; });
+      }
+    }
+  }, 1200);
+
+  // fetch
+  const _fetch = window.fetch;
+  if (_fetch && !OFF('fetch')) {
+    window.fetch = function (input, init) {
+      const p = _fetch.apply(this, arguments);
+      try {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        p.then((r) => {
+          try {
+            const ct = r.headers.get('content-type') || '';
+            const len = +(r.headers.get('content-length') || 0);
+            if ((/mpegurl|dash\+xml/i.test(ct) || /\.(m3u8|mpd)(\?|$)/i.test(url)) && len < 4e6) { r.clone().text().then((t) => onManifest(t, r.url || url)).catch(() => {}); return; }
+            if (len > 8e6 || /video|audio|image|font|mpegurl|dash\+xml/i.test(ct)) return;
+            if (!looksLikeSubs(url, ct) && !/json|text\/plain|octet/i.test(ct)) return;
+            if (/json/i.test(ct) && !/timedtext|caption|subtitle/i.test(url)) return;
+            r.clone().arrayBuffer().then((buf) => {
+              if (buf.byteLength > 8e6) return;
+              const txt = new TextDecoder('utf-8').decode(buf);
+              sniffAndParse(txt, url);
+            }).catch(() => {});
+          } catch (e) {}
+        }, () => {});
+      } catch (e) {}
+      return p;
+    };
+  }
+  // XHR
+  const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
+  if (!OFF('xhr')) XMLHttpRequest.prototype.open = function (m, url) { this.__dfwUrl = String(url || ''); return XO.apply(this, arguments); };
+  if (!OFF('xhr')) XMLHttpRequest.prototype.send = function () {
+    try {
+      this.addEventListener('load', () => {
+        try {
+          const url = this.__dfwUrl, ct = this.getResponseHeader('content-type') || '';
+          if (/mpegurl|dash\+xml/i.test(ct) || /\.(m3u8|mpd)(\?|$)/i.test(url)) {
+            try { onManifest(this.responseType === '' || this.responseType === 'text' ? this.responseText : this.responseType === 'arraybuffer' ? new TextDecoder().decode(this.response) : '', this.responseURL || url); } catch (e) {}
+            return;
+          }
+          if (/video|audio|image|mpegurl|dash\+xml/i.test(ct)) return;
+          if (!looksLikeSubs(url, ct) && !(/json/i.test(ct) && /timedtext|caption|subtitle/i.test(url))) {
+            // captions sent as plain binary with no telling name: peek at the first bytes
+            if (/octet|binary|text\/plain/i.test(ct) || !ct) {
+              let head = '';
+              if (this.responseType === 'arraybuffer' && this.response && this.response.byteLength < 3e6) head = new TextDecoder().decode(new Uint8Array(this.response, 0, Math.min(300, this.response.byteLength)));
+              else if ((this.responseType === '' || this.responseType === 'text') && this.responseText.length < 3e6) head = this.responseText.slice(0, 300);
+              if ((/^\uFEFF?\s*</.test(head) && /<tt[\s>:]/.test(head)) || /^\uFEFF?WEBVTT/.test(head) || /^\uFEFF?\s*1\s*\r?\n\d\d:\d\d:\d\d,\d{3}/.test(head)) {
+                sniffAndParse(this.responseType === 'arraybuffer' ? new TextDecoder('utf-8').decode(this.response) : this.responseText, url);
+              }
+            }
+            return;
+          }
+          let txt = null;
+          if (this.responseType === '' || this.responseType === 'text') txt = this.responseText;
+          else if (this.responseType === 'arraybuffer' && this.response && this.response.byteLength < 8e6) txt = new TextDecoder('utf-8').decode(this.response);
+          else if (this.responseType === 'json' && this.response) { parseJSON3(this.response, subKey(url)); return; }
+          else if (this.responseType === 'document' && this.response) txt = new XMLSerializer().serializeToString(this.response);
+          else if (this.responseType === 'blob' && this.response && this.response.size < 8e6) { this.response.text().then((t) => sniffAndParse(t, url)); return; }
+          if (txt) sniffAndParse(txt, url);
+        } catch (e) {}
+      });
+    } catch (e) {}
+    return XS.apply(this, arguments);
+  };
+  if (_fetch && window.fetch !== _fetch) disguise(window.fetch, _fetch);
+  if (XMLHttpRequest.prototype.open !== XO) disguise(XMLHttpRequest.prototype.open, XO);
+  if (XMLHttpRequest.prototype.send !== XS) disguise(XMLHttpRequest.prototype.send, XS);
+
+  // ------------------------------------------------------------------ Dolphin Ears: listen ahead (unencrypted streams only)
+  // Players download audio a few seconds before it plays. We hand those chunks to the engine to transcribe,
+  // so a dolphin is scheduled before the word is heard. Encrypted (DRM) audio is detected and never touched.
+  const EARS = { n: 0, sent: 0, words: 0, drm: false, seen: new Set(), sbs: new Set(), heardTo: -1, pacingOff: false, waits: 0 };
+  const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+  const hasBox = (u8, name, limit) => {
+    const a = name.charCodeAt(0), b = name.charCodeAt(1), c = name.charCodeAt(2), d = name.charCodeAt(3);
+    for (let i = 0, n = Math.min(u8.length - 4, limit || u8.length); i < n; i++) if (u8[i] === a && u8[i + 1] === b && u8[i + 2] === c && u8[i + 3] === d) return true;
+    return false;
+  };
+  function hookMSE(MS) {
+    if (!MS || !MS.prototype || MS.prototype.__dfw) return;
+    MS.prototype.__dfw = true;
+    const add = MS.prototype.addSourceBuffer;
+    MS.prototype.addSourceBuffer = function (mime) {
+      const sb = add.apply(this, arguments);
+      try {
+        const m = String(mime).toLowerCase();
+        const audio = /^audio\//.test(m) || /mp4a|opus|vorbis|ac-3|ec-3|flac/.test(m);
+        if (audio) EARS.sbs.add(sb);
+        if (audio) sb.__dfwEars = { sid: 'e' + (++EARS.n) + Math.random().toString(36).slice(2, 6), mime: m, muxed: /^video\//.test(m), init: null, pend: [], pendBytes: 0, firstSent: false };
+      } catch (e) {}
+      return sb;
+    };
+    disguise(MS.prototype.addSourceBuffer, add);
+  }
+  if (!OFF('mse')) { hookMSE(window.MediaSource); hookMSE(window.ManagedMediaSource); hookMSE(window.WebKitMediaSource); }
+  if (window.SourceBuffer && !OFF('mse')) {
+    const app = SourceBuffer.prototype.appendBuffer;
+    SourceBuffer.prototype.appendBuffer = function (data) {
+      try { if (CFG.ears && CFG.enabled && this.__dfwEars) earsTake(this, data); } catch (e) {}
+      return app.apply(this, arguments);
+    };
+    disguise(SourceBuffer.prototype.appendBuffer, app);
+  }
+  function earsTake(sb, data) {
+    const E = sb.__dfwEars;
+    const u8 = data instanceof ArrayBuffer ? new Uint8Array(data.slice(0)) : new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    if (E.muxed && u8.length > 3e6) return;                    // too heavy to copy: big muxed video chunk
+    const isMp4Init = hasBox(u8, 'moov', 4096) || hasBox(u8, 'ftyp', 64);
+    const isWebmInit = u8[0] === 0x1a && u8[1] === 0x45 && u8[2] === 0xdf && u8[3] === 0xa3;
+    if (E.drm && !(isMp4Init || isWebmInit)) return;        // locked content: never read it
+    if (isMp4Init || isWebmInit) {
+      const why = ['enca', 'encv', 'pssh', 'tenc', 'sinf'].filter((b) => hasBox(u8, b));
+      if (why.length) {   // DRM: hands off
+        E.drm = true; EARS.drm = true; post('ears', { state: 'drm', why: why.join(','), mime: E.mime, len: u8.length }); return;
+      }
+      if (E.drm) { E.drm = false; post('ears', { state: '' }); }   // e.g. a locked ad ended, the show isn't locked
+      E.init = u8; E.firstSent = false; E.pend = []; E.pendBytes = 0;
+      return;
+    }
+    if (!E.init && !/mp2t|mpeg|aac/.test(E.mime)) return;
+    // players re-append the same audio when they switch quality: only send each chunk once
+    let h = u8.length;
+    const head = Math.min(u8.length, 1024);                 // box headers hold the timestamp: hash them fully
+    for (let i = 0; i < head; i++) h = (h * 31 + u8[i]) | 0;
+    for (let i = head; i < u8.length; i += Math.max(1, (u8.length / 512) | 0)) h = (h * 31 + u8[i]) | 0;
+    h = h + ':' + (sb.timestampOffset || 0);
+    if (EARS.seen.has(h)) return;
+    EARS.seen.add(h); if (EARS.seen.size > 5000) EARS.seen.clear();
+    E.pend.push(u8); E.pendBytes += u8.length;
+    // send about every 3 s of audio (or right away for big chunks)
+    const now_ = now();
+    if (!E.lastSend) E.lastSend = now_;
+    if (!E.muxed || E.pendBytes > 40000 || now_ - E.lastSend > 3) earsFlush(sb);   // audio-only pieces are small: send right away
+  }
+  function haveCaptions() { return Object.entries(S.sources).some(([k, so]) => so.kind !== 'ears' && so.cues > 0 && trusted(k)); }
+  function earsFlush(sb) {
+    const E = sb.__dfwEars;
+    if (!E.pend.length) return;
+    const tot = new Uint8Array(E.pendBytes); let o = 0;
+    for (const p of E.pend) { tot.set(p, o); o += p.length; }
+    E.pend = []; E.pendBytes = 0; E.lastSend = now();
+    if (haveCaptions()) { E.firstSent = false; return; }   // captions already cover it: no need to listen
+    const msg = { sid: E.sid, seg: b64(tot), tso: sb.timestampOffset || 0 };
+    if (!E.firstSent && E.init) { msg.init = b64(E.init); E.firstSent = true; }
+    if (earsWait) msg.flush = true;
+    EARS.sent++; EARS.lastSid = E.sid;
+    post('earschunk', msg);
+  }
+  // Native HLS players (Safari-style <video src="...m3u8">) skip MediaSource, so we read the playlist ourselves
+  // and fetch the sound a little ahead of playback. Encrypted playlists are never touched.
+  const HLS = { src: '', segs: null, init: null, sent: new Set(), busy: false, state: '', sid: '' };
+  const absURL = (u, base) => { try { return new URL(u, base).href; } catch (e) { return u; } };
+  const getText = (u) => _fetch0.call(window, u, { credentials: 'include' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); });
+  async function hlsLoad(src) {
+    HLS.src = src; HLS.segs = null; HLS.init = null; HLS.initSent = false; HLS.sent = new Set(); HLS.state = 'loading'; HLS.sid = 'h' + Math.random().toString(36).slice(2, 8);
+    try {
+      let url = src, txt = await getText(url);
+      if (/#EXT-X-STREAM-INF/.test(txt)) {
+        // master playlist: an English/default audio rendition if there is one, else the lightest stream
+        const lines = txt.split(/\r?\n/);
+        const audio = lines.filter((l) => /^#EXT-X-MEDIA:.*TYPE=AUDIO/.test(l) && /URI="/.test(l));
+        const pick = audio.find((l) => /LANGUAGE="en/i.test(l) && /DEFAULT=YES/.test(l)) || audio.find((l) => /LANGUAGE="en/i.test(l)) || audio.find((l) => /DEFAULT=YES/.test(l)) || audio[0];
+        if (pick) url = absURL(pick.match(/URI="([^"]+)"/)[1], url);
+        else {
+          let best = null;
+          for (let i = 0; i < lines.length; i++) {
+            const m = /^#EXT-X-STREAM-INF:.*?BANDWIDTH=(\d+)/.exec(lines[i]);
+            if (m && lines[i + 1] && !lines[i + 1].startsWith('#') && (!best || +m[1] < best.bw)) best = { bw: +m[1], uri: lines[i + 1].trim() };
+          }
+          if (!best) throw new Error('no streams');
+          url = absURL(best.uri, url);
+        }
+        txt = await getText(url);
+      }
+      if (/#EXT-X-KEY:(?!.*METHOD=NONE)/.test(txt) || /#EXT-X-SESSION-KEY/.test(txt)) { HLS.state = 'drm'; EARS.drm = true; post('ears', { state: 'drm', why: 'hls-key' }); return; }
+      HLS.media = url;
+      if (!/#EXT-X-ENDLIST/.test(txt)) {
+        // live: place each piece on the video clock with its wall-clock time (PROGRAM-DATE-TIME) and the stream's start date
+        HLS.live = true;
+        if (!/#EXT-X-PROGRAM-DATE-TIME/.test(txt)) { HLS.state = 'live'; return; }
+        HLS.segs = []; HLS.liveTxt = txt; hlsLiveMerge(txt); HLS.state = 'ready'; return;
+      }
+      HLS.live = false;
+      const segs = []; let t = 0, dur = 0;
+      for (const raw of txt.split(/\r?\n/)) {
+        const l = raw.trim();
+        if (l.startsWith('#EXTINF:')) dur = parseFloat(l.slice(8));
+        else if (l.startsWith('#EXT-X-MAP:')) { const m = /URI="([^"]+)"/.exec(l); if (m) HLS.init = absURL(m[1], url); }
+        else if (l && !l.startsWith('#')) { segs.push({ s: t, e: t + dur, u: absURL(l, url) }); t += dur; }
+      }
+      HLS.segs = segs; HLS.state = 'ready';
+    } catch (e) { HLS.state = 'blocked'; if (CFG.debug) logEv('hls blocked ' + e); }
+    if (CFG.debug) logEv('hls ' + HLS.state + ' live=' + !!HLS.live + ' segs=' + (HLS.segs ? HLS.segs.length : 0));
+  }
+  function hlsLiveMerge(txt) {
+    const v = mainVideo();
+    const sd = v && v.getStartDate ? v.getStartDate().getTime() : NaN;
+    if (!(sd > 1e12)) return;                // not known yet (Safari reports 0 until the stream's clock is set)
+    let pdt = NaN, dur = 0;
+    const have = new Set(HLS.segs.map((x) => x.u));
+    for (const raw of txt.split(/\r?\n/)) {
+      const l = raw.trim();
+      if (l.startsWith('#EXT-X-PROGRAM-DATE-TIME:')) pdt = Date.parse(l.slice(25));
+      else if (l.startsWith('#EXTINF:')) dur = parseFloat(l.slice(8));
+      else if (l.startsWith('#EXT-X-MAP:')) { const m = /URI="([^"]+)"/.exec(l); if (m) HLS.init = absURL(m[1], HLS.media); }
+      else if (l && !l.startsWith('#')) {
+        const u = absURL(l, HLS.media);
+        if (isFinite(pdt) && !have.has(u)) { const s0 = (pdt - sd) / 1000; HLS.segs.push({ s: s0, e: s0 + dur, u }); }
+        if (isFinite(pdt)) pdt += dur * 1000;
+      }
+    }
+    if (HLS.segs.length > 400) HLS.segs = HLS.segs.slice(-200);
+  }
+  async function hlsTick() {
+    if (!CFG.ears || !CFG.enabled || HLS.busy) return;
+    const v = mainVideo();
+    if (!v) return;
+    const src = v.currentSrc || v.src || '';
+    if (!/^https?:/.test(src) || !/\.m3u8|mpegurl|\/hls\//i.test(src)) return;     // MSE (blob:) players are handled by the SourceBuffer hook
+    if (src !== HLS.src) { HLS.busy = true; await hlsLoad(src); HLS.busy = false; return; }
+    if (HLS.state !== 'ready') return;
+    if (haveCaptions()) return;   // captions already cover it
+    if (HLS.live && now() - (HLS.lastReload || 0) > 3) {          // live playlists grow: re-read every few seconds
+      HLS.lastReload = now(); HLS.busy = true;
+      try { hlsLiveMerge(await getText(HLS.media)); } catch (e) {}
+      HLS.busy = false;
+    }
+    const t = v.currentTime;
+    const next = HLS.segs.find((sg) => sg.e > t && sg.s < t + 25 && !HLS.sent.has(sg.u));
+    if (!next) return;
+    HLS.busy = true;
+    try {
+      const msg = { sid: HLS.sid, at: next.s };
+      if (HLS.init && !HLS.initSent) {
+        msg.init = b64(new Uint8Array(await (await _fetch0.call(window, HLS.init, { credentials: 'include' })).arrayBuffer())); HLS.initSent = true;
+      }
+      const buf = new Uint8Array(await (await _fetch0.call(window, next.u, { credentials: 'include' })).arrayBuffer());
+      if (buf.length < 6e6) { msg.seg = b64(buf); HLS.sent.add(next.u); EARS.sent++; EARS.lastSid = HLS.sid; if (earsWait) msg.flush = true; post('earschunk', msg); }
+      else HLS.sent.add(next.u);
+    } catch (e) { HLS.state = 'blocked'; }
+    HLS.busy = false;
+  }
+  setInterval(() => { hlsTick(); }, 1000);
+
+  // ---- plain video files (<video src="movie.mp4">): the engine reads the same address a little ahead and listens
+  const PROG = { src: '', next: 0, sid: '' };
+  function progTick() {
+    if (!CFG.ears || !CFG.enabled) return;
+    const v = mainVideo();
+    if (!v || !v.duration) return;
+    const src = v.currentSrc || v.src || '';
+    if (!/^https?:/.test(src) || /\.mpd/i.test(src) || EARS.drm) return;
+    // streams are read by the page itself (hlsTick); only if the page isn't allowed to, the engine reads them
+    if (/\.m3u8|mpegurl|\/hls\//i.test(src) && !(HLS.src === src && HLS.state === 'blocked' && isFinite(v.duration))) return;
+    if (haveCaptions()) return;
+    const t = v.currentTime;
+    if (src !== PROG.src || t > PROG.next + 1 || t < PROG.start - 1) {           // new video or a jump: start from here
+      PROG.src = src; PROG.start = PROG.next = Math.max(0, t - 0.5); PROG.sid = 'p' + Math.random().toString(36).slice(2, 8);
+    }
+    if (PROG.next >= v.duration - 0.05 || PROG.next - t > 20) return;           // far enough ahead
+    if (EARS.heardTo < PROG.next - 16 && EARS.sent > 0 && now() - (PROG.lastAt || 0) < 15) return;   // two pieces already being heard
+    const dur = Math.min(8, v.duration - PROG.next);
+    const msg = { sid: PROG.sid, url: src, from: +PROG.next.toFixed(3), dur: +dur.toFixed(3), ref: location.href };
+    if (earsWait) msg.flush = true;
+    PROG.next += dur; PROG.lastAt = now();
+    EARS.sent++; EARS.lastSid = PROG.sid;
+    post('earschunk', msg);
+  }
+  setInterval(() => { try { progTick(); } catch (e) {} }, 700);
+
+  // send what's waiting when playback is held (no new data arrives to trigger a send)
+  setInterval(() => { for (const sb of EARS.sbs) { const E = sb.__dfwEars; if (E && E.pend.length && now() - (E.lastSend || 0) > 1) earsFlush(sb); } }, 500);
+  function earsResult(words, heardTo) {
+    if (heardTo != null && isFinite(heardTo)) EARS.heardTo = Math.max(EARS.heardTo, heardTo);
+    if (!words || !words.length) return;
+    src('ears', 'ears', true);
+    // group into lines of ~10 words so phrase rules ("oh my god") still match
+    for (let i = 0; i < words.length; i += 10) {
+      const part = words.slice(i, i + 10);
+      let text = '', ws = [];
+      for (const w of part) { const cs = text.length + (text ? 1 : 0); text += (text ? ' ' : '') + w.w; ws.push({ t: w.s - 0.08, e: w.e + 0.05, cs, ce: text.length }); }
+      addCue({ s: part[0].s, e: part[part.length - 1].e, text, src: 'ears', words: ws });
+    }
+    EARS.words += words.length;
+  }
+
+  // ------------------------------------------------------------------ video helpers
+  const videos = () => [...document.querySelectorAll('video')];
+  const media = () => [...document.querySelectorAll('video, audio')];
+  function mainVideo() {
+    let best = null, area = 0;
+    for (const v of videos()) {
+      const r = v.getBoundingClientRect();
+      const a = r.width * r.height;
+      if (v.readyState > 0 && a > area) { best = v; area = a; }
+    }
+    return best;
+  }
+  function seekTo(v, t) {
+    try {   // Netflix crashes on direct currentTime writes; use its own player API
+      const vp = window.netflix.appContext.state.playerApp.getAPI().videoPlayer;
+      const sid = vp.getAllPlayerSessionIds().find((x) => x.startsWith('watch')) || vp.getAllPlayerSessionIds()[0];
+      vp.getVideoPlayerBySessionId(sid).seek(Math.round(t * 1000));
+      return;
+    } catch (e) {}
+    try { v.currentTime = t; } catch (e) {}
+  }
+
+  // built-in text tracks (Apple HLS etc.): exact timing
+  const seenTracks = new WeakSet();
+  function scanTracks() {
+    if (OFF('tracks')) return;
+    for (const v of videos()) {
+      const tracks = [...(v.textTracks || [])].filter((t) => /subtitles|captions/.test(t.kind));
+      if (!tracks.length) continue;
+      const on = tracks.filter((t) => t.mode !== 'disabled');
+      if (!on.length) {
+        // turn on (hidden) the best English track so its cues load, without showing it
+        const en = tracks.find((t) => /^en/i.test(t.language) && !/forced/i.test(t.label)) || tracks.find((t) => /^en/i.test(t.language));
+        if (en) { en.mode = 'hidden'; on.push(en); }
+      }
+      for (const t of on) {
+        if (CFG.hideCaptions && t.mode === 'showing') t.mode = 'hidden';
+        if (!seenTracks.has(t)) {
+          seenTracks.add(t);
+          t.addEventListener('cuechange', () => readTrack(t));
+          src('native:' + (t.label || t.language || 'track'), 'native', true);
+        }
+        readTrack(t);
+      }
+    }
+  }
+  function readTrack(t) {
+    const key = 'native:' + (t.label || t.language || 'track');
+    if (!t.cues) return;
+    const before = S.sources[key] ? S.sources[key].cues : 0;
+    for (const c of t.cues) {
+      if (c.__dfw) continue;
+      c.__dfw = 1;
+      addCue({ s: c.startTime, e: c.endTime, text: c.text || '', src: key, vtt: c.text !== undefined ? c : null });
+    }
+    const added = S.sources[key].cues - before;
+    if (added > 0 && before === 0) post('captions', { source: key, lines: added, kind: 'native' });
+  }
+
+  // ------------------------------------------------------------------ on-screen captions: censor + calibrate + fallback
+  const CAP_RE = /caption|subtitle|timedtext|(^|[-_ ])cue|ttml|webvtt|imsc|cc-?text|closed-?cap|captionwindow|subs-/i;
+  const capCache = new WeakMap();
+  // captions sit on (or just under) a video, or inside its player
+  function nearVideo(el) {
+    const vs = videos();
+    if (!vs.length) return false;
+    let r = null;
+    for (const v of vs) {
+      let p = v.parentElement;
+      for (let i = 0; p && i < 4; i++, p = p.parentElement) if (p.contains(el)) return true;
+      const vr = v.getBoundingClientRect();
+      if (vr.width < 50 || vr.height < 50) continue;
+      r = r || el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return true;     // not laid out yet (a fresh caption line): give it the benefit
+      const mx = vr.width * 0.1, my = vr.height * 0.3;
+      if (r.right > vr.left - mx && r.left < vr.right + mx && r.bottom > vr.top - 10 && r.top < vr.bottom + my) return true;
+    }
+    return false;
+  }
+  function capContainer(node) {
+    let el = node.nodeType === 1 ? node : node.parentElement;
+    for (let i = 0; el && i < 9; i++, el = el.parentElement) {
+      if (capCache.has(el)) return capCache.get(el);
+      const id = (typeof el.className === 'string' ? el.className : (el.getAttribute && el.getAttribute('class')) || '') + ' ' + (el.id || '') + ' ' +
+        el.tagName + ' ' + ((el.getAttribute && (el.getAttribute('data-testid') || el.getAttribute('data-uia'))) || '');
+      if (CAP_RE.test(id) && !/button|menu|setting|toggle|icon|label/i.test(id)) {
+        if (!nearVideo(el)) return null;          // a "subtitle" line in a show list is not a caption
+        capCache.set(el, el); return el;
+      }
+    }
+    return null;
+  }
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'TEMPLATE', 'INPUT', 'CODE', 'PRE', 'svg', 'SVG']);
+  const censorNode = (tn) => {
+    const v = tn.nodeValue;
+    if (!v || v === tn.__dfwCens || !M.pre.test(v)) return false;
+    const pe = tn.parentElement;
+    if (!pe || SKIP_TAGS.has(pe.tagName) || pe.isContentEditable) return false;
+    const c = M.censor(v);
+    if (c !== v) { tn.__dfwOrig = v; tn.__dfwCens = c; tn.nodeValue = c; return true; }
+    return false;
+  };
+  /** the caption's words as the service wrote them (before we cleaned them) */
+  const rawText = (el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let tn, out = '';
+    while ((tn = w.nextNode())) out += (tn.__dfwCens && tn.nodeValue === tn.__dfwCens ? tn.__dfwOrig : tn.nodeValue) + ' ';
+    return out;
+  };
+  let shown = { text: '', at: 0, el: null, hitUntil: 0 };
+  function onCaptionShown(el) {
+    const v = mainVideo();
+    const raw = rawText(el);
+    const text = raw.replace(/\s+/g, ' ').trim();
+    if (!text || text === shown.text) return;
+    shown = { text, at: v ? v.currentTime : 0, el, hitUntil: 0 };
+    if (CFG.hideCaptions || AUTOCC.hidden) el.setAttribute('data-dfw-cap', '1');
+    if (!v) return;
+    calibrate(text, v.currentTime);
+    // anything bad in what's on screen that the schedule doesn't already cover?
+    const hits = M.find(text);
+    if (!hits.length || !CFG.enabled) return;
+    const t = v.currentTime;
+    const covered = activeWindowsAt(t, 2.0).length > 0;
+    if (covered) return;
+    // not scheduled: protect now
+    const est = Math.min(4, 0.8 + text.length / 14);
+    fallbackUntil = t + est;
+    S.stats.muted += hits.length;
+    post('muted', { words: hits.map((h) => h.word), cat: hits[0].cat, t, how: 'on-screen' });
+    if (CFG.safetyDelay && !v.paused && !rewoundFor.has(text)) {
+      rewoundFor.add(text);
+      S.stats.rewinds++;
+      fallbackFrom = Math.max(0, t - CFG.rewindSeconds);
+      fallbackUntil = fallbackFrom + CFG.rewindSeconds + est;
+      seekTo(v, fallbackFrom);
+      logEv('surprise rewind ' + CFG.rewindSeconds + 's');
+    }
+  }
+  const rewoundFor = new Set();
+  let fallbackFrom = -1, fallbackUntil = -1;
+
+  function calibrate(text, t) {
+    const n = normText(text);
+    if (n.length < 8) return;
+    for (const [key, so] of Object.entries(S.sources)) {
+      if (so.exact) continue;
+      // which cue of this source is the one on screen? closest start to t (with its current offset), same text
+      let best = null, bd = 1e9;
+      for (const c of S.cues) {
+        if (c.src !== key) continue;
+        if (!(c.norm === n || (n.length > 14 && (c.norm.includes(n.slice(0, 14)) || n.includes(c.norm.slice(0, 14)))))) continue;
+        const d = Math.abs(c.s + so.offset - t);
+        if (d < bd) { bd = d; best = c; }
+      }
+      if (!best) continue;
+      const off = t - best.s;
+      so.obs.push(off);
+      if (so.obs.length > 7) so.obs.shift();
+      const sorted = [...so.obs].sort((a, b) => a - b);
+      const med = sorted[sorted.length >> 1];
+      const agree = so.obs.filter((o) => Math.abs(o - med) < 0.35).length;
+      // the caption is drawn a moment after its start; nudge by a typical 60 ms render delay
+      so.offset = med - 0.06;
+      if (agree >= 2 && !so.calibrated) { so.calibrated = true; post('calibrated', { source: key, offset: +so.offset.toFixed(2) }); }
+    }
+  }
+
+  const mo = new MutationObserver((muts) => {
+    const caps = new Set();
+    const visit = (tn) => {
+      if (tn.__dfwCens && tn.nodeValue === tn.__dfwCens) return;   // our own edit
+      const cap = capContainer(tn);
+      if (cap) caps.add(cap);
+      if ((cap && CFG.cleanCaptions) || (!cap && CFG.censorPage)) {
+        // read the caption first (raw), then clean it
+        if (cap) cap.__dfwPending = true;
+      }
+    };
+    const texts = [];
+    for (const m of muts) {
+      if (m.type === 'characterData') { visit(m.target); texts.push(m.target); continue; }
+      for (const nd of m.addedNodes) {
+        if (nd.nodeType === 3) { visit(nd); texts.push(nd); }
+        else if (nd.nodeType === 1) {
+          const w = document.createTreeWalker(nd, NodeFilter.SHOW_TEXT);
+          let tn; while ((tn = w.nextNode())) { visit(tn); texts.push(tn); }
+        }
+      }
+    }
+    for (const c of caps) onCaptionShown(c);
+    for (const tn of texts) {
+      const cap = capContainer(tn);
+      if ((cap && CFG.cleanCaptions) || (!cap && CFG.censorPage && pageSettled)) censorNode(tn);
+    }
+  });
+  // Page text waits until the site has finished building the page: changing it earlier breaks
+  // React/Next.js "hydration" on many streaming sites. Captions are cleaned right away.
+  let pageSettled = false;
+  const settle = () => {
+    if (pageSettled) return;
+    pageSettled = true;
+    if (document.body && CFG.censorPage) {
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let tn; while ((tn = w.nextNode())) censorNode(tn);
+    }
+  };
+  if (document.readyState === 'complete') setTimeout(settle, 2000);
+  else window.addEventListener('load', () => setTimeout(settle, 2000), { once: true });
+  setTimeout(settle, 10000);
+  const startObserver = () => {
+    if (!document.documentElement) return setTimeout(startObserver, 10);
+    mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  };
+  if (!OFF('mo')) startObserver();
+  // the page title too
+  if (!OFF('title')) setInterval(() => { if (CFG.censorPage && document.title && M.pre.test(document.title)) { const c = M.censor(document.title); if (c !== document.title) document.title = c; } }, 1000);
+
+  // ------------------------------------------------------------------ auto-captions
+  // The filter reads captions ahead of time. When a player has them but they are off, turn English on through the
+  // player itself and keep them invisible (unless "show clean captions" is on), so nothing has to be pressed.
+  const AUTOCC = { tried: '', hidden: false };
+  const AUTOCC_HIDE = '.ytp-caption-window-container,.player-timedtext,.caption-window';
+  function autoCaptions() {
+    if (!CFG.autoCaptions || !CFG.enabled || !IS_TOP) return;
+    const v = mainVideo();
+    if (!v || v.paused || v.currentTime < 2 || haveCaptions()) return;
+    if (document.querySelector('.ad-showing, .ad-interrupting')) return;     // wait for YouTube ads to end
+    const key = location.pathname + location.search + '|' + currentYouTubeId();
+    if (AUTOCC.tried === key) return;
+    AUTOCC.tried = key;
+    let done = false;
+    try {   // YouTube
+      const yt = document.getElementById('movie_player');
+      if (yt && yt.setOption && yt.getOption) {
+        yt.loadModule && yt.loadModule('captions');
+        const list = yt.getOption('captions', 'tracklist') || [];
+        const en = list.find((t) => /^en/.test(t.languageCode) && !t.kind) || list.find((t) => /^en/.test(t.languageCode)) || list[0];
+        if (en) { yt.setOption('captions', 'track', { languageCode: en.languageCode, kind: en.kind }); done = true; }
+      }
+    } catch (e) {}
+    try {   // Netflix
+      const api = window.netflix && netflix.appContext.state.playerApp.getAPI().videoPlayer;
+      if (!done && api) {
+        const p = api.getVideoPlayerBySessionId(api.getAllPlayerSessionIds()[0]);
+        const cur = p.getTimedTextTrack && p.getTimedTextTrack();
+        if (!cur || cur.isNoneTrack) {
+          const list = p.getTimedTextTrackList() || [];
+          const en = list.find((t) => /^en/i.test(t.bcp47) && !t.isForcedNarrative && !t.isNoneTrack && /cc|sdh/i.test(t.rawTrackType || t.trackType || '')) ||
+                     list.find((t) => /^en/i.test(t.bcp47) && !t.isForcedNarrative && !t.isNoneTrack);
+          if (en) { p.setTimedTextTrack(en); done = true; }
+        }
+      }
+    } catch (e) {}
+    if (done) {
+      AUTOCC.hidden = true;   // you didn't turn them on, so they stay invisible; the filter still reads them
+      refreshStyle();
+      post('autocc', { hidden: AUTOCC.hidden });
+    }
+  }
+  setInterval(autoCaptions, 1500);
+
+  // style: hide captions on request, in-page dolphin cover
+  // A constructed style sheet adds no element to the page (an extra <style> breaks React hydration on some sites)
+  let sheet = null, style = null;
+  try { sheet = new CSSStyleSheet(); } catch (e) {}
+  const cssText = () => (CFG.hideCaptions || AUTOCC.hidden ? '[data-dfw-cap]{opacity:0!important}' + AUTOCC_HIDE + '{opacity:0!important}' : '') +
+    '.__dfw_cover{position:fixed;z-index:2147483647;pointer-events:none;display:none;background:#06243f center/cover no-repeat;' +
+    'border-radius:6px;box-shadow:0 0 0 2px rgba(255,255,255,.15)}';
+  const refreshStyle = () => { if (sheet) { try { sheet.replaceSync(cssText()); } catch (e) {} } else if (style) style.textContent = cssText(); };
+  const addStyle = () => {
+    if (sheet) {
+      try {
+        if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        refreshStyle(); return;
+      } catch (e) { sheet = null; }
+    }
+    if (!document.head) return setTimeout(addStyle, 50);
+    style = document.createElement('style'); refreshStyle(); document.head.appendChild(style);
+  };
+  refreshStyle();
+  addStyle();
+  // some sites replace adoptedStyleSheets: put ours back
+  setInterval(() => { if (sheet && !document.adoptedStyleSheets.includes(sheet)) addStyle(); }, 2000);
+
+  // ------------------------------------------------------------------ the dolphin chirp (Web Audio)
+  let ac = null;
+  const wake = () => {
+    try {
+      if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === 'suspended') ac.resume();
+    } catch (e) {}
+  };
+  ['pointerdown', 'keydown', 'click', 'touchstart'].forEach((ev) => window.addEventListener(ev, wake, true));
+  let chirpNodes = [];
+  // the same recipes as the app's preview (ChirpPattern in WatchModel.swift)
+  function pattern(style, dur) {
+    const out = []; let t = 0, i = 0;
+    while (t < dur - 0.03) {
+      if (style === 'squeaky') {
+        const len = Math.min(dur - t, 0.05 + ((i * 29) % 5) / 90), f0 = 2600 + ((i * 41) % 7) * 180;
+        out.push({ t, len, f0, f1: f0 + (i % 2 === 0 ? 1800 : -900) }); t += len + 0.01;
+      } else if (style === 'clicks') {
+        out.push({ t, len: Math.min(dur - t, 0.012), click: true }); t += 0.025 + ((i * 13) % 5) / 400;
+        if (i % 9 === 8 && t < dur - 0.15) { out.push({ t, len: 0.12, f0: 2200, f1: 3600 }); t += 0.13; }
+      } else if (style === 'bubbly') {
+        const len = Math.min(dur - t, 0.11 + ((i * 17) % 5) / 50), f0 = 900 + ((i * 61) % 6) * 160;
+        out.push({ t, len, f0, f1: f0 * 1.9, vib: 18 }); t += len + 0.02;
+      } else if (style === 'pod') {
+        const len = Math.min(dur - t, 0.16), f0 = 1500 + ((i * 37) % 9) * 200;
+        out.push({ t, len, f0, f1: f0 + 1200, vib: 9 });
+        if (len > 0.1) out.push({ t: t + 0.04, len: len - 0.04, f0: f0 * 1.5, f1: f0 * 1.1 });
+        t += len + 0.015;
+      } else {
+        const len = Math.min(dur - t, 0.09 + ((i * 37) % 7) / 60), f0 = 1700 + ((i * 53) % 9) * 140;
+        out.push({ t, len, f0, f1: f0 + (i % 2 ? 1600 : -500) }); t += len + 0.012;
+      }
+      i++;
+    }
+    return out;
+  }
+  let noise = null, userBufs = [], userLoaded = '';
+  function loadUserSounds() {
+    const list = CFG.sounds || [];
+    const sig = list.length + ':' + (list[0] || '').length;
+    if (!ac || sig === userLoaded) return;
+    userLoaded = sig; userBufs = [];
+    list.forEach((u) => fetch(u).then((r) => r.arrayBuffer()).then((b) => ac.decodeAudioData(b)).then((buf) => userBufs.push(buf)).catch(() => {}));
+  }
+  function chirpStart(dur) {
+    if (!CFG.chirp || !ac || ac.state !== 'running') return;
+    chirpStop();
+    loadUserSounds();
+    const t0 = ac.currentTime + 0.005;
+    const g = ac.createGain();
+    g.connect(ac.destination);
+    const vol = 0.16 * (CFG.chirpVolume == null ? 1 : CFG.chirpVolume);
+    const D = Math.max(0.18, Math.min(dur, 6));
+    const useMine = (CFG.soundMode === 'mine' || (CFG.soundMode === 'mix' && Math.random() < 0.5)) && userBufs.length;
+    if (useMine) {
+      const buf = userBufs[Math.floor(Math.random() * userBufs.length)];
+      const src = ac.createBufferSource();
+      src.buffer = buf; src.loop = buf.duration < D;
+      g.gain.setValueAtTime(vol * 5, t0);
+      g.gain.setValueAtTime(vol * 5, t0 + D - 0.04);
+      g.gain.linearRampToValueAtTime(0, t0 + D);
+      src.connect(g); src.start(t0); src.stop(t0 + D + 0.02);
+      chirpNodes.push(src);
+    } else {
+      if (!noise) { noise = ac.createBuffer(1, 2048, ac.sampleRate); const d = noise.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1; }
+      for (const sg of pattern(CFG.chirpStyle || 'classic', D)) {
+        const t = t0 + sg.t;
+        const og = ac.createGain();
+        og.connect(g);
+        let o;
+        if (sg.click) {
+          o = ac.createBufferSource(); o.buffer = noise;
+          og.gain.setValueAtTime(vol * 1.6, t); og.gain.exponentialRampToValueAtTime(0.001, t + sg.len);
+        } else {
+          o = ac.createOscillator(); o.type = 'sine';
+          o.frequency.setValueAtTime(sg.f0, t);
+          o.frequency.exponentialRampToValueAtTime(Math.max(300, sg.f1), t + sg.len * 0.8);
+          if (sg.vib) {
+            const lfo = ac.createOscillator(), lg = ac.createGain();
+            lfo.frequency.value = sg.vib; lg.gain.value = sg.f0 * 0.06;
+            lfo.connect(lg); lg.connect(o.frequency); lfo.start(t); lfo.stop(t + sg.len + 0.01); chirpNodes.push(lfo);
+          }
+          og.gain.setValueAtTime(0, t);
+          og.gain.linearRampToValueAtTime(vol, t + 0.012);
+          og.gain.setValueAtTime(vol, t + sg.len * 0.7);
+          og.gain.linearRampToValueAtTime(0, t + sg.len);
+        }
+        o.connect(og); o.start(t); o.stop(t + sg.len + 0.01);
+        chirpNodes.push(o);
+      }
+    }
+    chirpNodes.push({ stop: () => { try { g.disconnect(); } catch (e) {} } });
+    S.stats.chirps++;
+  }
+  function chirpStop() { chirpNodes.forEach((n) => { try { n.stop(); } catch (e) {} }); chirpNodes = []; }
+
+  // ------------------------------------------------------------------ the scheduler
+  const offsetOf = (key) => { const so = S.sources[key]; return so ? so.offset : 0; };
+  const trusted = (key) => {
+    const so = S.sources[key];
+    if (!so) return false;
+    if (key.startsWith('yt:')) { const id = currentYouTubeId(); if (id && key !== 'yt:' + id) return false; }   // another video's captions
+    if (key.startsWith('pre:') && Object.entries(S.sources).some(([k, o]) => k !== key && o.exact && o.cues > 0 && !k.startsWith('pre:'))) return false;   // exact captions win
+    return so.exact || so.calibrated || !hasTrustedOther(key);
+  };
+  const hasTrustedOther = (key) => Object.entries(S.sources).some(([k, s]) => k !== key && (s.exact || s.calibrated) &&
+    !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()));
+  function activeWindowsAt(t, look = 0) {
+    const out = [];
+    for (const w of S.windows) {
+      if (!trusted(w.src)) continue;
+      const o = offsetOf(w.src);
+      if (w.s + o - 0.04 <= t + look && t < w.e + o) out.push(w);
+      if (w.s + o > t + look + 30) break;
+    }
+    return out;
+  }
+  const sceneAt = (t) => (CFG.scenes || []).find((sc) => t >= sc.s && t < sc.e) ||
+    (CFG.autoScenes ? S.autoScenes.find((sc) => trusted(sc.src) && t >= sc.s + offsetOf(sc.src) && t < sc.e + offsetOf(sc.src)) : null);
+
+  let lastScene = null;
+  let muting = false, muteReason = '', prevMuted = new WeakMap(), panic = false, lastWin = null;
+  let earsWait = null, eyesWait = null;
+  let held = false, holdStart = 0, holdDone = new WeakSet(), coverEl = null, covering = false;
+  let lastStatePost = 0, lastT = 0, wireless = false, lastSig = '';
+
+  function setMute(on, why, until) {
+    if (on === muting && why === muteReason) return;
+    for (const m of media()) {
+      if (on) {
+        if (!prevMuted.has(m)) prevMuted.set(m, { muted: m.muted, vol: m.volume });
+        m.muted = true;
+      } else if (prevMuted.has(m)) {
+        const p = prevMuted.get(m); m.muted = p.muted; prevMuted.delete(m);
+      }
+    }
+    if (on && !muting && until) chirpStart(until);
+    if (!on) chirpStop();
+    muting = on; muteReason = why;
+  }
+  function cover(on, rect) {
+    if (!coverEl) {
+      coverEl = document.createElement('div');
+      coverEl.className = '__dfw_cover';
+      if (CFG.coverImage) coverEl.style.backgroundImage = 'url(' + CFG.coverImage + ')';
+      (document.body || document.documentElement).appendChild(coverEl);
+    }
+    if (on && rect) {
+      Object.assign(coverEl.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px', display: 'block' });
+      if (coverEl.parentElement !== (document.fullscreenElement || document.webkitFullscreenElement || document.body)) {
+        (document.fullscreenElement || document.webkitFullscreenElement || document.body || document.documentElement).appendChild(coverEl);
+      }
+    } else coverEl.style.display = 'none';
+    if (on !== covering) post('cover', { on });
+    covering = on;
+  }
+
+  // debugging: start playback by itself (for automatic service tests)
+  if (CFG.autoplay) {
+    const t0 = now();
+    const ap = setInterval(() => {
+      if (now() - t0 > 40) return clearInterval(ap);
+      const v = mainVideo && mainVideo();
+      if (v && v.paused && v.readyState >= 1 && !v.ended && v.currentTime < 0.5) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+    }, 2500);
+  }
+
+  function tick() {
+    const v = mainVideo();
+    if (!v) return;
+    if (!v.__dfwHooked) hookVideo(v);
+    if (CFG.debug && v.currentSrc !== v.__dfwLoggedSrc) { v.__dfwLoggedSrc = v.currentSrc; logEv('src ' + String(v.currentSrc).slice(0, 700)); const r = v.getBoundingClientRect(); setTimeout(() => { const q = v.getBoundingClientRect(); logEv('size view=' + innerWidth + 'x' + innerHeight + ' video=' + Math.round(q.left) + ',' + Math.round(q.top) + ' ' + Math.round(q.width) + 'x' + Math.round(q.height)); }, 4000); }
+    const t = v.currentTime;
+    if (!CFG.enabled) { if (muting) setMute(false, ''); if (covering) cover(false); return; }
+
+    // safety delay: at the start, hold until captions are loaded (or give up after holdSeconds)
+    // the safety pause is for the real show, not small or muted trailers on browse pages
+    const vr = v.getBoundingClientRect();
+    const isShow = !v.muted && v.volume > 0 && vr.width * vr.height > 0.35 * innerWidth * innerHeight;
+    if (CFG.safetyDelay && isShow && !holdDone.has(v) && !v.paused && v.readyState >= 2) {
+      const ready = S.cues.length > 0 && Object.values(S.sources).some((s) => s.maxEnd > t + 8 || s.exact);
+      if (!ready) {
+        if (!held) { held = true; holdStart = now(); try { v.pause(); } catch (e) {} post('hold', { on: true }); }
+      } else holdDone.add(v);
+    }
+    // Dolphin Ears pacing: on videos with no captions, keep the listener a little ahead of what you hear.
+    // If it falls behind, wait a moment (like a short buffer) so no word slips through.
+    const earsOn = CFG.ears && CFG.safetyDelay && !EARS.drm && !EARS.pacingOff && EARS.sent > 0 && !haveCaptions() && isShow && !held;
+    if (earsOn) {
+      const lead = EARS.heardTo - t, heardAll = isFinite(v.duration) && EARS.heardTo >= v.duration - 0.6;   // to the very end
+      if (!earsWait && !v.paused && lead < 0.35 && !heardAll) {
+        earsWait = { at: now(), from: t }; EARS.waits++;
+        try { v.pause(); } catch (e) {}
+        post('hold', { on: true, why: 'ears' });
+      }
+    }
+    if (earsWait) {
+      const lead = EARS.heardTo - v.currentTime, waited = now() - earsWait.at;
+      // while held, ask the listener to work on what it has instead of gathering more
+      if (EARS.lastSid && now() - (earsWait.lastFlush || 0) > 1) { earsWait.lastFlush = now(); post('earschunk', { sid: EARS.lastSid, flush: true }); }
+      let bufEnd = 0;
+      for (const sb of EARS.sbs) { try { const b = sb.buffered; if (b.length) bufEnd = Math.max(bufEnd, b.end(b.length - 1)); } catch (e) {} }
+      if (!EARS.sbs.size) { try { const b = v.buffered; if (b.length) bufEnd = b.end(b.length - 1); } catch (e) {} }
+      const allHeard = bufEnd > 0 && EARS.heardTo >= bufEnd - 0.6;
+      if (CFG.debug && Math.floor(waited * 2) !== earsWait.lastLog) { earsWait.lastLog = Math.floor(waited * 2); logEv('ears wait t=' + v.currentTime.toFixed(1) + ' heard=' + EARS.heardTo.toFixed(1) + ' buf=' + bufEnd.toFixed(1)); }
+      const atEnd = isFinite(v.duration) && EARS.heardTo >= v.duration - 0.6;
+      // plain video files: the engine fetches ahead by itself, so a slow first answer (model waking up) is not a dead end
+      const prog = !!PROG.src && PROG.src === (v.currentSrc || v.src);
+      const limit = prog && EARS.heardTo < 0 ? 20 : 8;
+      if (!earsOn || lead >= 2 || (lead >= 0.8 && allHeard) || atEnd || waited > limit) {
+        if (prog && waited > limit && lead < 0.35 && !atEnd) logEv('ears slow: playing on');
+        else if (waited > limit && lead < 0.35 && !atEnd) {          // the stream doesn't load ahead while paused: stop pacing
+          EARS.pacingOff = true;
+          post('warn', { msg: 'This stream can\'t be listened to ahead of time, so a few words may slip through. Turn on CC if the player has it.' });
+        }
+        earsWait = null;
+        post('hold', { on: false, why: 'ears' });
+        if (!eyesWait) { try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+      }
+    }
+    // look-ahead Eyes pacing: a picture the page can't see is only safe once the engine has checked it. At the start
+    // and after a jump, wait a moment (at most 6 s) for the first answer instead of showing unchecked frames.
+    const eyesPace = CFG.eyes && CFG.safetyDelay && isShow && !held && v.__dfwNoPixels && AHEAD.src === (v.currentSrc || v.src) &&
+                     AHEAD.fails < 3 && !AHEAD.gaveUp && t >= AHEAD.start - 0.5;
+    if (eyesPace && !eyesWait && !v.paused && AHEAD.checkedTo < t + 0.3 && (AHEAD.busy > 0 || AHEAD.next > t)) {
+      eyesWait = { at: now() };
+      try { v.pause(); } catch (e) {}
+      post('hold', { on: true, why: 'eyes' });
+    }
+    if (eyesWait && (!eyesPace || AHEAD.checkedTo >= v.currentTime + 1 || now() - eyesWait.at > 6)) {
+      if (eyesPace && now() - eyesWait.at > 6) AHEAD.gaveUp = true;     // too slow here: play on with the backup checks
+      eyesWait = null;
+      post('hold', { on: false, why: 'eyes' });
+      if (!earsWait) { try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+    }
+    if (held) {
+      const ready = S.cues.length > 0 && Object.values(S.sources).some((s) => s.maxEnd > t + 8 || s.exact);
+      if (ready || now() - holdStart > CFG.holdSeconds) {
+        held = false; holdDone.add(v);
+        post('hold', { on: false, ready });
+        if (!ready) {
+          const warnNow = () => {
+            if (S.cues.length || (CFG.ears && !EARS.drm && EARS.sent > 0)) return;     // captions came, or Ears is listening
+            post('warn', { msg: EARS.drm
+              ? 'This stream is locked and has no captions yet. Turn on CC if the player has it, or use Dolphin! (⌘D) to cover anything.'
+              : 'No captions found yet. Turn on English subtitles (CC) in the player so the filter can see the words.' });
+          };
+          // Ears may just not have heard the first piece yet (ads, slow start): give it a moment before nagging
+          if (CFG.ears && !EARS.drm) setTimeout(warnNow, 10000); else warnNow();
+        }
+        try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      }
+      return;
+    }
+
+    // scenes the parent marked: cover / skip / mute
+    const sc = sceneAt(t);
+    const scAction = sc && (sc.auto ? (CFG.sceneAction === 'skip' ? 'skip' : 'cover') : sc.action);
+    const scEnd = sc ? sc.e + (sc.auto ? offsetOf(sc.src) : 0) : 0;
+    if (sc && sc !== lastScene) { lastScene = sc; if (sc.auto) post('scene', { action: scAction, auto: sc.kind, s: sc.s, e: scEnd }); }
+    if (!sc) lastScene = null;
+    if (sc && scAction === 'skip' && !v.paused) {
+      S.stats.skipped++;
+      if (!sc.auto) post('scene', { action: 'skip', s: sc.s, e: sc.e });
+      seekTo(v, scEnd + 0.05);
+      return;
+    }
+    const wantCover = panic || (sc && scAction === 'cover');
+    if (wantCover && wireless && sc && !panic) { seekTo(v, scEnd + 0.05); return; }   // covers can't reach a direct-AirPlay TV: skip instead
+    if (wantCover) cover(true, v.getBoundingClientRect()); else if (covering) cover(false);
+
+    // words
+    const wins = activeWindowsAt(t);
+    const fb = t >= fallbackFrom && t < fallbackUntil && fallbackUntil > 0;
+    const wantMute = panic || (sc && sc.action === 'mute') || wantCover || wins.length > 0 || fb;
+    if (wantMute) {
+      const w = wins[0];
+      const until = w ? (w.e + offsetOf(w.src) - t) : fb ? fallbackUntil - t : 1.0;
+      if (!muting && w && w !== lastWin) {
+        lastWin = w; S.stats.muted++;
+        post('muted', { words: wins.map((x) => x.word), cat: w.cat, t, how: S.sources[w.src].kind, line: M.censor(w.cue.text) });
+      }
+      setMute(true, w ? 'word' : 'other', v.paused ? 0 : until);
+      if (v.paused) chirpStop();
+      else if (muting && !chirpNodes.length && w && until > 0.1) chirpStart(until);
+      // some players fight back: keep it muted
+      for (const m of media()) if (!m.muted) m.muted = true;
+    } else if (muting) setMute(false, '');
+    if (fallbackUntil > 0 && t > fallbackUntil + 1) { fallbackUntil = -1; fallbackFrom = -1; }
+
+    if (now() - lastStatePost > 0.5) {
+      lastStatePost = now();
+      const next = S.windows.find((w) => trusted(w.src) && w.s + offsetOf(w.src) > t);
+      // heads-up report: what's coming in this show (only resent when it changes)
+      let extra = {};
+      const sig = S.windows.length + ':' + S.autoScenes.length + ':' + Object.values(S.sources).map((x) => x.offset.toFixed(1)).join(',');
+      if (sig !== lastSig) {
+        lastSig = sig;
+        const cats = {}; const marks = [];
+        let prevT = -9;
+        for (const w of S.windows) {
+          if (!trusted(w.src)) continue;
+          const tt = w.s + offsetOf(w.src);
+          if (tt - prevT < 0.4) continue;          // one per spoken spot
+          prevT = tt;
+          cats[w.cat] = (cats[w.cat] || 0) + 1;
+          if (marks.length < 600) marks.push(+tt.toFixed(1));
+        }
+        extra = { cats, marks, autoScenes: S.autoScenes.filter((x) => trusted(x.src)).map((x) => [+(x.s + offsetOf(x.src)).toFixed(1), +(x.e + offsetOf(x.src)).toFixed(1), x.kind]), coverage: +Math.max(0, ...Object.values(S.sources).map((x) => x.maxEnd)).toFixed(0) };
+      }
+      post('state', Object.assign(extra, {
+        t, dur: isFinite(v.duration) ? v.duration : 0, paused: v.paused, muting, covering, held, wireless,
+        title: document.title, url: location.href, lines: S.cues.length, words: S.windows.length,
+        next: next ? +(next.s + offsetOf(next.src) - t).toFixed(1) : null,
+        sources: Object.entries(S.sources).filter(([k, s]) => s.cues > 0 && !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()))
+          .map(([k, s]) => ({ key: k, kind: s.kind, lines: s.cues, ok: s.exact || s.calibrated, offset: +s.offset.toFixed(2) })),
+        ad: !!document.querySelector('.ad-showing, .ad-interrupting'),
+        drop: (() => { try { const q = v.getVideoPlaybackQuality(); return [q.droppedVideoFrames, q.totalVideoFrames]; } catch (e) { return null; } })(),
+        stats: S.stats,
+      }));
+    }
+    lastT = t;
+  }
+  function hookVideo(v) {
+    v.__dfwHooked = true;
+    v.addEventListener('pause', () => chirpStop());
+    v.addEventListener('seeking', () => { chirpStop(); lastWin = null; });
+    v.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
+      wireless = !!v.webkitCurrentPlaybackTargetIsWireless;
+      post('airplay', { wireless });
+    });
+    try { v.disablePictureInPicture = !!CFG.noPip; } catch (e) {}
+  }
+  setInterval(() => { try { tick(); } catch (e) { logEv('tick ' + e); } }, 20);
+  setInterval(() => { try { scanTracks(); } catch (e) {} }, 700);
+
+  // ------------------------------------------------------------------ keep the filter on-screen: fullscreen + PiP
+  // Video-only fullscreen hands the picture to the system player, where dolphin covers can't be drawn.
+  // Send it to the video's container instead, so the covers stay on top.
+  for (const n of ['webkitEnterFullscreen', 'webkitEnterFullScreen']) {
+    if (HTMLVideoElement.prototype[n]) {
+      try {
+        Object.defineProperty(HTMLVideoElement.prototype, n, { configurable: true, writable: true, value: function () {
+          const box = this.parentElement || this;
+          (box.requestFullscreen || box.webkitRequestFullscreen).call(box);
+        } });
+      } catch (e) {}
+    }
+  }
+  document.addEventListener('webkitfullscreenchange', () => { if (coverEl && covering) cover(true, mainVideo() && mainVideo().getBoundingClientRect()); });
+  document.addEventListener('fullscreenchange', () => { if (coverEl && covering) cover(true, mainVideo() && mainVideo().getBoundingClientRect()); });
+  if (CFG.noPip && HTMLVideoElement.prototype.requestPictureInPicture) {
+    const _pip = HTMLVideoElement.prototype.requestPictureInPicture;
+    HTMLVideoElement.prototype.requestPictureInPicture = function () { return Promise.reject(new DOMException('Picture in picture is off while filtering', 'NotAllowedError')); };
+    disguise(HTMLVideoElement.prototype.requestPictureInPicture, _pip);
+  }
+
+  // ------------------------------------------------------------------ Dolphin Eyes: live picture check (videos without DRM)
+  // DRM pictures can't be read (they come out black), so this only runs where the browser allows it.
+  const eyes = { canvas: null, busy: false, blocked: new WeakSet(), patches: [], until: 0, lastSent: 0, hits: 0, state: '' };
+  function eyesTick() {
+    if (!CFG.eyes || !CFG.enabled || !IS_TOP && !mainVideo()) return;
+    const v = mainVideo();
+    if (!v || v.paused || v.readyState < 2 || eyes.busy) return;
+    if (aheadCovers(v)) return;
+    if (eyes.blocked.has(v)) { if (now() - (v.__dfwBlockedAt || 0) < 20) return; eyes.blocked.delete(v); eyes.black = 0; }
+    if (now() - eyes.lastSent < (CFG.eyesInterval || 0.33)) return;
+    const w = Math.min(640, v.videoWidth || 0), h = Math.round(w * (v.videoHeight / v.videoWidth || 0.5625));
+    if (!w || !h) return;
+    if (!eyes.canvas) eyes.canvas = document.createElement('canvas');
+    const c = eyes.canvas; c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    try {
+      g.drawImage(v, 0, 0, w, h);
+      // all-black frame twice in a row = protected (DRM) picture: stop trying on this video
+      const px = g.getImageData(0, 0, w, h).data; let sum = 0;
+      for (let i = 0; i < px.length; i += 4 * 97) sum += px[i] + px[i + 1] + px[i + 2];
+      if (sum === 0) { eyes.black = (eyes.black || 0) + 1; if (eyes.black > 8) { eyes.blocked.add(v); v.__dfwBlockedAt = now(); post('eyes', { state: /^blob:/.test(v.currentSrc || '') || EARS.drm ? 'drm' : 'blocked' }); } return; }
+      if (eyes.black > 8) post('eyes', { state: 'watching' });
+      eyes.black = 0;
+      const url = c.toDataURL('image/jpeg', 0.7);
+      eyes.busy = true; eyes.lastSent = now();
+      post('frame', { jpg: url, t: v.currentTime });
+      setTimeout(() => { eyes.busy = false; }, 1500);
+    } catch (e) {        // cross-origin picture: the browser won't let anyone read it
+      eyes.blocked.add(v); v.__dfwBlockedAt = now(); v.__dfwNoPixels = true; post('eyes', { state: 'blocked' });
+    }
+  }
+  function eyesResult(dets) {
+    eyes.busy = false;
+    if (!dets || !dets.length) return;
+    eyes.hits++;
+    eyes.patches = dets.map((d) => d.box);
+    eyes.until = now() + (CFG.eyesHold || 2.0);
+    S.stats.covered++;
+  }
+  // ---- look-ahead Eyes: the page can't read the picture, but the video has a plain web address (file or
+  // unencrypted stream): the engine reads the next seconds itself and returns timed boxes, so covers are ready in time
+  const AHEAD = { src: '', next: 0, start: 0, sid: '', frames: [], busy: 0, lastAt: 0, told: false, pend: [], checkedTo: -1, fails: 0 };
+  function aheadTick() {
+    if (!CFG.eyes || !CFG.enabled || EARS.drm) return;
+    const v = mainVideo();
+    if (!v || !v.duration || !isFinite(v.duration)) return;
+    const src = v.currentSrc || v.src || '';
+    // any plain file or stream with a web address (MSE blob: players can't be read ahead); readable pictures too, so
+    // covers are in place before the frame shows instead of a moment after
+    if (!/^https?:/.test(src) || /\.mpd/i.test(src)) return;
+    if (src === AHEAD.src && AHEAD.fails >= 3) return;          // the engine can't read this one: live checks only
+    const t = v.currentTime;
+    if (src !== AHEAD.src || t > AHEAD.next + 1 || t < AHEAD.start - 1) {        // new video or a jump
+      if (src !== AHEAD.src) AHEAD.told = false;
+      AHEAD.src = src; AHEAD.start = AHEAD.next = Math.max(0, t - 0.5); AHEAD.sid = 'e' + Math.random().toString(36).slice(2, 8);
+      AHEAD.frames = []; AHEAD.busy = 0; AHEAD.pend = []; AHEAD.checkedTo = -1; AHEAD.fails = 0; AHEAD.gaveUp = false;
+    }
+    if (AHEAD.next >= v.duration - 0.05 || AHEAD.next - t > 15) return;
+    if (AHEAD.busy >= 2 && now() - AHEAD.lastAt < 15) return;
+    const dur = Math.min(6, v.duration - AHEAD.next);
+    post('eyeschunk', { sid: AHEAD.sid, url: src, from: +AHEAD.next.toFixed(3), dur: +dur.toFixed(3), ref: location.href, step: 0.5 });
+    AHEAD.pend.push(AHEAD.next + dur);
+    AHEAD.next += dur; AHEAD.busy++; AHEAD.lastAt = now();
+  }
+  function aheadCovers(v) {          // look-ahead has already checked this moment: no need to check it live
+    return AHEAD.told && AHEAD.src === (v.currentSrc || v.src) && AHEAD.checkedTo > v.currentTime + 0.3 && v.currentTime >= AHEAD.start;
+  }
+  setInterval(() => { try { aheadTick(); } catch (e) {} }, 600);
+  function aheadResult(frames, sid, ok) {
+    if (sid !== AHEAD.sid) return;
+    AHEAD.busy = Math.max(0, AHEAD.busy - 1);
+    const end = AHEAD.pend.shift();
+    if (!ok) { AHEAD.fails++; return; }
+    AHEAD.fails = 0;
+    if (end != null) AHEAD.checkedTo = Math.max(AHEAD.checkedTo, end);
+    if (!AHEAD.told) { AHEAD.told = true; post('eyes', { state: 'ahead' }); }
+    for (const f of frames || []) if (f && f.boxes && f.boxes.length) AHEAD.frames.push(f);
+    if (AHEAD.frames.length > 4000) AHEAD.frames = AHEAD.frames.slice(-2000);
+  }
+  let eyesEls = [];
+  function eyesDraw() {
+    const v = mainVideo();
+    if (v && AHEAD.frames.length && AHEAD.src === (v.currentSrc || v.src)) {
+      // cover from a little before a flagged frame until a second after it
+      const t = v.currentTime; let best = null, bd = 9;
+      for (const f of AHEAD.frames) if (f.t - 0.5 <= t && t <= f.t + 1.0 && Math.abs(f.t - t) < bd) { bd = Math.abs(f.t - t); best = f; }
+      if (best) {
+        if (now() > eyes.until) { S.stats.covered++; eyes.hits++; }
+        eyes.patches = best.boxes; eyes.until = now() + 0.15;
+      }
+    }
+    const on = v && CFG.eyes && CFG.enabled && now() < eyes.until && eyes.patches.length;
+    if (!on) { eyesEls.forEach((e) => (e.style.display = 'none')); return; }
+    const r = v.getBoundingClientRect();
+    // fit the picture inside the element (letterbox) to place boxes right
+    const vr = v.videoWidth / v.videoHeight, er = r.width / r.height;
+    let pw = r.width, ph = r.height, px = r.left, py = r.top;
+    if (vr > er) { ph = r.width / vr; py += (r.height - ph) / 2; } else { pw = r.height * vr; px += (r.width - pw) / 2; }
+    const host = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+    eyes.patches.forEach((b, i) => {
+      let el = eyesEls[i];
+      if (!el) { el = document.createElement('div'); el.className = '__dfw_cover'; eyesEls.push(el); }
+      if (el.parentElement !== host) host.appendChild(el);
+      if (CFG.coverImage) el.style.backgroundImage = 'url(' + CFG.coverImage + ')';
+      const grow = 0.12, bw = b[2] - b[0], bh = b[3] - b[1];
+      const x0 = Math.max(0, b[0] - bw * grow), y0 = Math.max(0, b[1] - bh * grow), x1 = Math.min(1, b[2] + bw * grow), y1 = Math.min(1, b[3] + bh * grow);
+      Object.assign(el.style, { display: 'block', left: px + x0 * pw + 'px', top: py + y0 * ph + 'px', width: (x1 - x0) * pw + 'px', height: (y1 - y0) * ph + 'px', borderRadius: '18px' });
+    });
+    for (let i = eyes.patches.length; i < eyesEls.length; i++) eyesEls[i].style.display = 'none';
+  }
+  setInterval(() => { try { eyesTick(); eyesDraw(); } catch (e) {} }, 60);
+
+  // ------------------------------------------------------------------ where are we? (for per-channel / per-video rules)
+  let lastCtx = '';
+  function context() {
+    const h = location.host.replace(/^www\./, ''), u = new URL(location.href);
+    let channel = '', channelName = '', video = '';
+    const q = (sel) => document.querySelector(sel);
+    if (/youtube\.com$/.test(h)) {
+      const a = q('ytd-watch-metadata ytd-channel-name a, #owner ytd-channel-name a, ytd-video-owner-renderer a[href*="/@"], ytd-video-owner-renderer a[href*="/channel/"]');
+      if (a) { channel = new URL(a.href).pathname.split('/').filter(Boolean)[0] || ''; channelName = a.textContent.trim(); }
+      else if (/^\/(@|channel\/|c\/)/.test(u.pathname)) channel = u.pathname.split('/').filter(Boolean)[0];
+      if (u.searchParams.get('v')) video = 'youtube:' + u.searchParams.get('v');
+      if (u.pathname.startsWith('/shorts/')) video = 'youtube:' + u.pathname.split('/')[2];
+    } else if (/twitch\.tv$|kick\.com$/.test(h)) {
+      const seg = u.pathname.split('/').filter(Boolean);
+      if (seg[0] && !['directory', 'videos', 'search', 'settings', 'p'].includes(seg[0])) { channel = seg[0]; channelName = seg[0]; }
+      if (seg[0] === 'videos' && seg[1]) video = h + ':' + seg[1];
+      if (seg[1] === 'clip' && seg[2]) video = h + ':clip:' + seg[2];
+    } else if (/vimeo\.com$|dailymotion\.com$/.test(h)) {
+      const id = u.pathname.split('/').filter(Boolean).pop();
+      if (id && /\d|^x/.test(id)) video = h + ':' + id;
+    } else {
+      // streaming services: the title page / watch id in the path
+      const m = u.pathname.match(/\/(?:watch|video|play|title|movies?|series|detail|details)\/([^/?#]+)/i);
+      if (m) video = h + ':' + m[1];
+    }
+    const sig = h + '|' + channel + '|' + video;
+    if (sig !== lastCtx) { lastCtx = sig; post('context', { site: h, channel: channel ? h + '/' + channel : '', channelName, video, title: document.title }); }
+  }
+  if (IS_TOP) setInterval(() => { try { context(); } catch (e) {} }, 1000);
+
+  // ------------------------------------------------------------------ API for the app
+  const api = {
+    configure(json, tok) {
+      if (tok !== TOKEN) return false;
+      const c = typeof json === 'string' ? JSON.parse(json) : json;
+      const catsBefore = JSON.stringify([CFG.catsOff || [], CFG.catsOn || []]);
+      Object.assign(CFG, c);
+      if (JSON.stringify([CFG.catsOff || [], CFG.catsOn || []]) !== catsBefore) rematch();
+      refreshStyle();
+      if (coverEl && CFG.coverImage) coverEl.style.backgroundImage = 'url(' + CFG.coverImage + ')';
+      if (c.sounds) userLoaded = '';
+      for (let i = 0; i < window.frames.length; i++) try { window.frames[i].postMessage({ __dfw: 'cfg', c, tok }, '*'); } catch (e) {}
+      return true;
+    },
+    panic(on, tok) {
+      if (tok !== TOKEN) return false;
+      panic = !!on;
+      for (let i = 0; i < window.frames.length; i++) try { window.frames[i].postMessage({ __dfw: 'panic', on, tok }, '*'); } catch (e) {}
+      return true;
+    },
+    seekBy(d, tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v) seekTo(v, Math.max(0, v.currentTime + d)); },
+    airplay(tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v && v.webkitShowPlaybackTargetPicker) v.webkitShowPlaybackTargetPicker(); },
+    status() { return { lines: S.cues.length, words: S.windows.length, sources: S.sources, stats: S.stats }; },
+    eyes(dets, tok) { if (tok !== TOKEN) return; eyesResult(dets); },
+    ears(words, tok, heardTo) { if (tok !== TOKEN) return; earsResult(words, heardTo); },
+    earsLocked(tok) { if (tok !== TOKEN) return; EARS.drm = true; post('ears', { state: 'drm', why: 'engine' }); },
+    eyesAhead(frames, sid, ok, tok) { if (tok !== TOKEN) return; aheadResult(frames, sid, ok); },
+    previewChirp(sec, tok) { if (tok !== TOKEN) return; wake(); chirpStart(sec || 1); },
+    // test hooks
+    _find: (t) => M.find(t), _censor: (t) => M.censor(t),
+  };
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || !d.__dfw || d.tok !== TOKEN) return;
+    if (d.__dfw === 'cfg') api.configure(d.c, d.tok);
+    if (d.__dfw === 'panic') api.panic(d.on, d.tok);
+  });
+  Object.defineProperty(window, '__DFW__', { value: api, configurable: false, enumerable: false });
+  if (IS_TOP) post('ready', {});
+})();
