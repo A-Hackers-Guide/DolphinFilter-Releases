@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.2.1",
-          "buildVersion": "44",
+          "version": "1.2.2",
+          "buildVersion": "45",
           "date": "2026-12-25",
-          "localizedDescription": "Updating now works from inside SideHub: tap Update, then Open SideHub and paste the copied link.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.1-44/DolphinFilter.ipa",
-          "size": 1548209,
+          "localizedDescription": "Your progress stays through updates: settings, favorites, stats and Continue Watching are backed up. Continue Watching now picks up right where you stopped.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.2-45/DolphinFilter.ipa",
+          "size": 1556022,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.2.1",
+      "version": "1.2.2",
       "versionDate": "2026-12-25",
-      "versionDescription": "Updating now works from inside SideHub: tap Update, then Open SideHub and paste the copied link.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.1-44/DolphinFilter.ipa",
-      "size": 1548209,
+      "versionDescription": "Your progress stays through updates: settings, favorites, stats and Continue Watching are backed up. Continue Watching now picks up right where you stopped.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.2-45/DolphinFilter.ipa",
+      "size": 1556022,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
