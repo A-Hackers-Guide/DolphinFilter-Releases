@@ -54,8 +54,12 @@
     const allowPhrases = (CFG.allow_phrases || []).map((p) => p.map(String));
     const exact = new Map(), prefixes = [], phrases = [];
     const roots = new Set();
+    const lineCats = new Set();          // kinds that dolphin the whole caption line (crude jokes)
+    let lordOn = false;
     for (const [cat, info] of Object.entries(CFG.categories || {})) {
       if ((info.on === false && !(CFG.catsOn || []).includes(cat)) || (CFG.catsOff || []).includes(cat)) continue;
+      if (info.line) lineCats.add(cat);
+      if (cat === 'lord') lordOn = true;
       for (let entry of info.words || []) {
         if (!entry.includes(':')) entry = 'exact:' + entry;
         let [kind, text] = [entry.slice(0, entry.indexOf(':')), entry.slice(entry.indexOf(':') + 1).trim().toLowerCase()];
@@ -114,7 +118,15 @@
         for (const [a, b] of seen) rest = rest.slice(0, a) + ' '.repeat(b - a) + rest.slice(b);
         return out.concat(find(rest)).sort((a, b) => a.cs - b.cs);
       }
-      if (!pre.test(text)) return [];
+      const vain = [];
+      // God's name as an exclamation at the start of a sentence ("God, I love this part." "Jesus!") — but not a prayer
+      if (lordOn && /[a-z]/.test(text)) {     // all-capitals captions (sermons, news) are left to the phrase lists
+        // at a line start, after . ! ?, or after a SPEAKER LABEL (then only "God", not shouted "GOD" in all-caps captions)
+        const VR = /(^\s*|[.!?♪]\s+|^\s*-\s*|^\s*[A-Z][A-Z.']{1,15}(?: [A-Z][A-Z.']{1,15})? (?=God|Jesus|Christ|Lord))(God|GOD|god|Jesus|JESUS|Christ|CHRIST|Lord|LORD|Hell|HELL)(\s*[,!?—–]|\s*$)(?!\s*(?:[Ww]e|[Yy]ou|[Tt]hank|[Oo]ur|I pray|[Hh]elp|[Ff]ather|[Bb]less|[Hh]ear|[Pp]lease|[Ll]et|[Mm]ay|[Gg]rant|[Ff]orgive|[Ll]ead|[Ii]n your|WE|YOU|THANK|OUR|HELP|FATHER|BLESS|HEAR|PLEASE|LET|MAY|GRANT|FORGIVE|LEAD)\b)/g;
+        let vm;
+        while ((vm = VR.exec(text))) { const cs = vm.index + vm[1].length; vain.push({ cs, ce: cs + vm[2].length, word: vm[2].toLowerCase(), cat: /^hell$/i.test(vm[2]) ? 'mild' : 'lord', ti: -1 }); }
+      }
+      if (!pre.test(text)) return vain;
       const toks = [];
       const re = /\S+/g; let m;
       while ((m = re.exec(text))) toks.push({ raw: m[0], cs: m.index, ce: m.index + m[0].length, n: norm(m[0]) });
@@ -137,6 +149,7 @@
         const r = matchWord(t.raw);
         if (r) hits.push({ cs: t.cs, ce: t.ce, word: t.n, cat: r.cat, ti: i });
       });
+      for (const v of vain) if (!hits.some((h) => h.cs < v.ce && h.ce > v.cs)) hits.push(v);
       return hits.sort((a, b) => a.cs - b.cs);
     };
     const censor = (text) => {
@@ -152,7 +165,13 @@
       }
       return out + text.slice(p);
     };
-    return { find, censor, norm, pre };
+    /** captions: a crude-joke line is replaced whole; otherwise just the words */
+    const censorLine = (text) => {
+      const hits = find(text);
+      if (hits.some((h) => lineCats.has(h.cat))) return text.replace(/[^\s]+/g, (w) => /[A-Za-z0-9]/.test(w) ? '\u{1F42C}' : w).replace(/(\u{1F42C}\s*)+/gu, '\u{1F42C} ').trim();
+      return censor(text);
+    };
+    return { find, censor, censorLine, norm, pre, lineCats };
   };
   let M = buildMatcher();
 
@@ -200,12 +219,39 @@
     so.cues++; so.maxEnd = Math.max(so.maxEnd, c.e);
     S.stats.lines++;
     sdhScene(c);
-    for (const h of M.find(c.text)) {
+    let hitsNow = M.find(c.text);
+    // crude jokes come in runs: once a crude line is found, the lines right after it in the same back-and-forth
+    // (no real pause, up to 20 s) are part of the bit and become dolphins too. After a pause the story plays on.
+    if (M.lineCats.size) {
+      const crude = hitsNow.some((h) => M.lineCats.has(h.cat));
+      const ch = S.crudeChain && S.crudeChain[c.src];
+      S.crudeChain = S.crudeChain || {};
+      if (crude) {
+        S.crudeChain[c.src] = { start: ch && c.s - ch.end < 2.5 && c.s >= ch.end - 0.5 ? ch.start : c.s, end: c.e };
+        // the setup right before the punchline ("I'm the Messiah. I... am...") is part of the joke too
+        let nextS = c.s;
+        const prev = S.cues.filter((x) => x.src === c.src && x !== c && x.e <= c.s + 0.3 && x.s >= c.s - 8).sort((a, b) => b.s - a.s);
+        for (const p of prev.slice(0, 3)) {
+          if (nextS - p.e > 1.5 || p.setupHidden) break;
+          p.setupHidden = true; nextS = p.s;
+          S.windows.push({ s: p.s - 0.1, e: p.e + 0.1, src: p.src, word: '(joke)', cat: [...M.lineCats][0], cue: p });
+          if (CFG.dumpCues) post('cue', { s: +p.s.toFixed(2), e: +p.e.toFixed(2), src: p.src, dolphin: 'joke-setup', text: p.text });
+        }
+      }
+      else if (ch && c.s >= ch.end - 0.5 && c.s - ch.end < 2.5 && c.e - ch.start < 20) {
+        hitsNow = [{ cs: 0, ce: c.text.length, word: '(joke)', cat: [...M.lineCats][0], ti: 0 }];
+        ch.end = c.e;
+        c.crudeRun = true;
+      }
+    }
+    for (const h of hitsNow) {
       let ws, we;
-      if (c.words && c.words.length) {           // word-timed captions: exact
+      if (M.lineCats.has(h.cat)) {               // crude joke: the whole line
+        ws = c.s; we = c.e;
+      } else if (c.words && c.words.length) {    // word-timed captions: exact
         const w = c.words.find((x) => x.cs <= h.cs && h.cs < x.ce) || c.words[Math.max(0, Math.min(c.words.length - 1, h.ti || 0))];
         ws = w.t; we = w.e;
-      } else if (CFG.wholeLine) {
+      } else if (CFG.wholeLine || M.lineCats.has(h.cat)) {
         ws = c.s; we = c.e;
       } else {                                     // spread the line over its time, by characters
         const L = Math.max(1, c.text.length), d = c.e - c.s;
@@ -216,9 +262,10 @@
       const pad = CFG.pad;
       S.windows.push({ s: Math.max(c.s - 0.25, ws - pad), e: Math.min(c.e + 0.35, we + pad) + 0.0, src: c.src, word: h.word, cat: h.cat, cue: c });
     }
+    if (CFG.dumpCues) post('cue', { s: +c.s.toFixed(2), e: +c.e.toFixed(2), src: c.src, dolphin: c.crudeRun ? 'joke-run' : [...new Set(hitsNow.map((h) => h.cat))].join(',') || '-', text: c.text });
     S.windows.sort((a, b) => a.s - b.s);
     // clean the text of native cues in place so the shown captions are clean too
-    if (c.vtt && CFG.cleanCaptions) { try { const cl = M.censor(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
+    if (c.vtt && CFG.cleanCaptions) { try { const cl = c.crudeRun ? '\u{1F42C}' : M.censorLine(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
   }
 
   /** word lists changed (e.g. a per-channel rule): rebuild the matcher and every scheduled dolphin */
@@ -401,7 +448,7 @@
   }
   async function preList(u) {
     if (PRE.lists.has(u)) return;
-    const L = { segs: [], fetched: new Set(), key: 'pre:' + u.replace(/[?#].*$/, '').replace(/[^/]*$/, ''), cons: [], busy: 0 };
+    const L = { segs: [], fetched: new Set(), done: new Set(), key: 'pre:' + u.replace(/[?#].*$/, '').replace(/[^/]*$/, ''), cons: [], busy: 0 };
     PRE.lists.set(u, L);
     try {
       const txt = await preGet(u);
@@ -436,10 +483,11 @@
     for (const L of PRE.lists.values()) {
       if (!L.segs.length) continue;
       if (Object.entries(S.sources).some(([k, so]) => k !== L.key && so.cues > 0 && (so.exact || so.calibrated) && trusted(k))) continue;   // the player's own captions are here
-      // near playback first (for the fit), then up to 5 minutes ahead
-      const want = L.segs.filter((sg) => !L.fetched.has(sg.u) && (L.single || (sg.e > t - 10 && sg.s < t + 300)));
+      // near playback first (for the fit), then the rest of the show; it keeps going while you're paused, faster
+      const want = L.segs.filter((sg) => !L.fetched.has(sg.u) && (L.single || sg.e > t - 10));
       want.sort((a, b) => Math.abs(a.s - t) - Math.abs(b.s - t));
-      while (L.busy < 3 && want.length) {
+      const lanes = v && v.paused ? 6 : 3;
+      while (L.busy < lanes && want.length) {
         const sg = want.shift();
         L.fetched.add(sg.u); L.busy++;
         preGet(sg.u).then((txt) => {
@@ -451,7 +499,8 @@
             const f = preFit(L);
             if (f) { so.offset = f.off; if ((f.snapped || f.width < 1.2) && !so.calibrated) { so.calibrated = true; post('calibrated', { source: L.key, offset: +f.off.toFixed(2), how: 'playlist' }); } }
           } else if (so && L.single) { so.calibrated = true; }
-        }).catch(() => {}).finally(() => { L.busy--; });
+          L.done.add(sg.u);
+        }).catch(() => { L.fetched.delete(sg.u); L.fails = (L.fails || 0) + 1; }).finally(() => { L.busy--; });
       }
     }
   }, 1200);
@@ -1193,6 +1242,29 @@
     }, 2500);
   }
 
+  let aheadWait = null;
+  /** the read-ahead caption list in use (none when the player's own exact captions are doing the job) */
+  function carefulList() {
+    const v = mainVideo();
+    if (v && /^https?:/.test(v.currentSrc || '') && /\.m3u8|mpegurl/i.test(v.currentSrc)) return null;
+    for (const L of PRE.lists.values()) {
+      if (!L.segs.length || L.single) continue;
+      if (Object.entries(S.sources).some(([k, so]) => k !== L.key && so.cues > 0 && (so.exact || so.calibrated) && trusted(k))) continue;
+      const so = S.sources[L.key];
+      if (so && so.cues > 0) return L;
+    }
+    return null;
+  }
+  /** are the caption pieces for [t, t + secs] all read? */
+  function readAhead(L, t, secs) {
+    const off = (S.sources[L.key] && S.sources[L.key].offset) || 0;
+    for (const sg of L.segs) {
+      const s = sg.s + off, e = sg.e + off;
+      if (e > t && s < t + secs && !L.done.has(sg.u)) return false;
+    }
+    return true;
+  }
+
   function tick() {
     const v = mainVideo();
     if (!v) return;
@@ -1276,6 +1348,30 @@
           // Ears may just not have heard the first piece yet (ads, slow start): give it a moment before nagging
           if (CFG.ears && !EARS.drm) setTimeout(warnNow, 10000); else warnNow();
         }
+        try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      }
+      return;
+    }
+
+    // extra careful: keep the read-ahead in front of what you see, mid-show too (after a jump, or on a slow
+    // connection). If the captions for the next few seconds haven't arrived yet, wait a moment for them.
+    const L = carefulList();
+    if (CFG.safetyDelay && CFG.careful !== false && isShow && L && !earsWait && !eyesWait && holdDone.has(v)) {
+      const lagging = !readAhead(L, t, 8);
+      if (!aheadWait && !v.paused && lagging && !L.gaveUp) {
+        aheadWait = { at: now() };
+        try { v.pause(); } catch (e) {}
+        post('hold', { on: true, why: 'ahead' });
+        logEv('careful: waiting for captions ahead of ' + t.toFixed(1));
+      }
+    }
+    if (aheadWait) {
+      const ok = L && readAhead(L, v.currentTime, 8);
+      const waited = now() - aheadWait.at;
+      if (!L || ok || waited > CFG.holdSeconds) {
+        if (L && !ok) { L.gaveUp = true; post('warn', { msg: 'The captions are loading slowly here, so the filter is watching what\'s on screen instead.' }); }
+        aheadWait = null;
+        post('hold', { on: false, why: 'ahead' });
         try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
       }
       return;
@@ -1377,6 +1473,8 @@
   }
   document.addEventListener('webkitfullscreenchange', () => { if (coverEl && covering) cover(true, mainVideo() && mainVideo().getBoundingClientRect()); });
   document.addEventListener('fullscreenchange', () => { if (coverEl && covering) cover(true, mainVideo() && mainVideo().getBoundingClientRect()); });
+  const fsTell = () => post('fullscreen', { on: !!(document.fullscreenElement || document.webkitFullscreenElement) });
+  document.addEventListener('fullscreenchange', fsTell); document.addEventListener('webkitfullscreenchange', fsTell);
   if (CFG.noPip && HTMLVideoElement.prototype.requestPictureInPicture) {
     const _pip = HTMLVideoElement.prototype.requestPictureInPicture;
     HTMLVideoElement.prototype.requestPictureInPicture = function () { return Promise.reject(new DOMException('Picture in picture is off while filtering', 'NotAllowedError')); };

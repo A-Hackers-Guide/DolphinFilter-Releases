@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.2.2",
-          "buildVersion": "45",
-          "date": "2026-12-25",
-          "localizedDescription": "Your progress stays through updates: settings, favorites, stats and Continue Watching are backed up. Continue Watching now picks up right where you stopped.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.2-45/DolphinFilter.ipa",
-          "size": 1556022,
+          "version": "1.3.0",
+          "buildVersion": "46",
+          "date": "2026-12-26",
+          "localizedDescription": "Hide crude jokes (Settings): dirty jokes and drug talk become dolphins, the story still plays. Faith-friendly: sermons and reverent use of God's name are no longer dolphined. Reads further ahead and waits if needed, even while paused. Full screen on iPhone.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.0-46/DolphinFilter.ipa",
+          "size": 1579970,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.2.2",
-      "versionDate": "2026-12-25",
-      "versionDescription": "Your progress stays through updates: settings, favorites, stats and Continue Watching are backed up. Continue Watching now picks up right where you stopped.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.2-45/DolphinFilter.ipa",
-      "size": 1556022,
+      "version": "1.3.0",
+      "versionDate": "2026-12-26",
+      "versionDescription": "Hide crude jokes (Settings): dirty jokes and drug talk become dolphins, the story still plays. Faith-friendly: sermons and reverent use of God's name are no longer dolphined. Reads further ahead and waits if needed, even while paused. Full screen on iPhone.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.0-46/DolphinFilter.ipa",
+      "size": 1579970,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}

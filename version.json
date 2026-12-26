@@ -1,13 +1,13 @@
 {
-  "version": "1.2.2",
-  "build": 45,
-  "notes": "Your progress stays through updates: settings, favorites, stats and Continue Watching are backed up. Continue Watching now picks up right where you stopped.",
-  "date": "2026-12-25",
-  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.2-45/DolphinFilter-mac.zip",
-  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.2.2-45/DolphinFilter.ipa",
+  "version": "1.3.0",
+  "build": 46,
+  "notes": "Hide crude jokes (Settings): dirty jokes and drug talk become dolphins, the story still plays. Faith-friendly: sermons and reverent use of God's name are no longer dolphined. Reads further ahead and waits if needed, even while paused. Full screen on iPhone.",
+  "date": "2026-12-26",
+  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.0-46/DolphinFilter-mac.zip",
+  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.0-46/DolphinFilter.ipa",
   "page": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest",
   "filter": {
-    "build": 45,
+    "build": 46,
     "js": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/dolphin-watch.js",
     "config": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/filter-config.json"
   }
