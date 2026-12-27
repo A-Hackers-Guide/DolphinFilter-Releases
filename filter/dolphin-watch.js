@@ -954,6 +954,42 @@
       }
     }
   }
+  function alignBetween() {
+    for (const [key, so] of Object.entries(S.sources)) {
+      if (so.kind !== 'outside' || so.cues < 5) continue;
+      const refs = Object.entries(S.sources).filter(([k, o]) => k !== key && o.kind !== 'outside' && !LISTENERS.has(k) && o.cues > 5 && (o.exact || o.calibrated || o.aligned));
+      if (!refs.length) continue;
+      const byText = new Map();
+      for (const c of S.cues) if (refs.some(([k]) => k === c.src) && c.norm && c.norm.length >= 12) byText.set(c.norm, c.s + offsetOf(c.src));
+      const offs = [];
+      for (const c of S.cues) {
+        if (c.src !== key || !c.norm || c.norm.length < 12) continue;
+        const at = byText.get(c.norm);
+        if (at != null) offs.push(at - c.s);
+      }
+      if (offs.length < 4) continue;
+      offs.sort((a, b) => a - b);
+      const med = offs[offs.length >> 1];
+      const agree = offs.filter((o) => Math.abs(o - med) < 0.4).length;
+      if (agree < 4 || agree < offs.length * 0.5) continue;
+      if (!so.aligned || Math.abs(so.offset - med) > 0.25) {
+        so.offset = med; so.aligned = true; so.calibrated = true;
+        post('calibrated', { source: key, offset: +med.toFixed(2), by: 'matching lines', votes: agree });
+      }
+    }
+  }
+  setInterval(() => { try { alignBetween(); } catch (e) {} }, 2000);
+  function outsideCaptions(cues, name) {
+    const key = 'ext:' + String(name || 'outside').slice(0, 40);
+    const so = src(key, 'outside', false);
+    so.outside = true;
+    let n = 0;
+    for (const c of cues || []) { if (c && isFinite(c.s) && isFinite(c.e)) { addCue({ s: +c.s, e: +c.e, text: String(c.text || ''), src: key }); n++; } }
+    S.windows.sort((a, b) => a.s - b.s);
+    logEv('outside captions: ' + n + ' lines (' + key + ')');
+    try { alignBetween(); } catch (e) {}
+    return n;
+  }
   function earsResult(words, heardTo) {
     try { alignFromHeard(words); } catch (e) {}
     if (heardTo != null && isFinite(heardTo)) EARS.heardTo = Math.max(EARS.heardTo, heardTo);
@@ -1440,6 +1476,7 @@
   const trusted = (key) => {
     const so = S.sources[key];
     if (!so) return false;
+    if (so.kind === 'outside') return !!so.aligned;      // an outside file is used only once it's lined up with the sound
     if (key.startsWith('yt:')) { const id = currentYouTubeId(); if (id && key !== 'yt:' + id) return false; }   // another video's captions
     if (key.startsWith('pre:') && Object.entries(S.sources).some(([k, o]) => k !== key && o.exact && o.cues > 0 && !k.startsWith('pre:') && !LISTENERS.has(k))) return false;   // the player's exact captions win (our own listeners are not captions)
     if (so.exact || so.calibrated || !hasTrustedOther(key)) return true;
@@ -1790,6 +1827,7 @@
       for (const w of S.windows) {
         if (w.s - 2 > t + 30) break;
         if (LISTENERS.has(w.src)) continue;
+        if (S.sources[w.src] && S.sources[w.src].kind === 'outside' && !S.sources[w.src].aligned) continue;
         if (w.src.startsWith('yt:')) { const id = currentYouTubeId(); if (id && w.src !== 'yt:' + id) continue; }
         const o = offsetOf(w.src), [ws, we] = winSpan(w);
         if (ws + o - 0.04 <= t && t < we + o) { wins.push(w); break; }
@@ -1807,7 +1845,7 @@
       }
       setMute(true, w ? 'word' : 'other', v.paused ? 0 : until);
       if (v.paused) chirpStop();
-      else if (muting && !chirpNodes.length && w && until > 0.1) chirpStart(until);
+      else if (muting && !chirpNodes.length && !noSafety && until > 0.1) chirpStart(Math.min(until, 4));   // no dead air: a chirp fills every dolphin
       // some players fight back: keep it muted
       for (const m of media()) if (!m.muted && !(isCut(m) && w)) m.muted = true;
     } else if (muting) setMute(false, '');
@@ -2201,6 +2239,7 @@
     airplay(tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v && v.webkitShowPlaybackTargetPicker) v.webkitShowPlaybackTargetPicker(); },
     status() { return { lines: S.cues.length, words: S.windows.length, sources: S.sources, stats: S.stats }; },
     eyes(dets, tok) { if (tok !== TOKEN) return; eyesResult(dets); },
+    outside(cues, name, tok) { if (tok !== TOKEN) return 0; return outsideCaptions(cues, name); },
     ears(words, tok, heardTo) { if (tok !== TOKEN) return; earsResult(words, heardTo); },
     earsLocked(tok) { if (tok !== TOKEN) return; EARS.drm = true; post('ears', { state: 'drm', why: 'engine' }); },
     eyesAhead(frames, sid, ok, tok) { if (tok !== TOKEN) return; aheadResult(frames, sid, ok); },
