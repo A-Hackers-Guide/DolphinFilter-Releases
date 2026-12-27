@@ -166,12 +166,21 @@
       return out + text.slice(p);
     };
     /** captions: a crude-joke line is replaced whole; otherwise just the words */
+    /** "[crude: body joke] 🐬": what kind of thing was hidden, in clean words */
+    const crudeLabel = (hits) => {
+      const w = ((hits.find((h) => lineCats.has(h.cat)) || {}).word || '').toLowerCase();
+      const kind = /^(meth|hero|ecst|snort|mari|cocain|weed|stoned|shroom|high|drug|pot|crack|lsd|acid|joint|blunt|bong)/.test(w) ? 'drug talk'
+        : /^(pen|vag|test|scrot|nut|ball|crot|groin|genit|pub|boob|breast|nip|butt|anus|anal|rect|pec|schl|wien|cock|dick|bum)/.test(w) ? 'body joke'
+        : /^(poo|pee|fart|toilet|turd|crap|piss)/.test(w) ? 'bathroom joke'
+        : 'adult talk';
+      return '[crude: ' + kind + '] \u{1F42C}';
+    };
     const censorLine = (text) => {
       const hits = find(text);
-      if (hits.some((h) => lineCats.has(h.cat))) return text.replace(/[^\s]+/g, (w) => /[A-Za-z0-9]/.test(w) ? '\u{1F42C}' : w).replace(/(\u{1F42C}\s*)+/gu, '\u{1F42C} ').trim();
+      if (hits.some((h) => lineCats.has(h.cat))) return crudeLabel(hits);
       return censor(text);
     };
-    return { find, censor, censorLine, norm, pre, lineCats };
+    return { find, censor, censorLine, norm, pre, lineCats, crudeLabel };
   };
   let M = buildMatcher();
 
@@ -272,14 +281,14 @@
         // the setup right before the punchline ("I'm the Messiah. I... am...") is part of the joke too
         let nextS = c.s;
         const prev = S.cues.filter((x) => x.src === c.src && x !== c && x.e <= c.s + 0.3 && x.s >= c.s - 8).sort((a, b) => b.s - a.s);
-        for (const p of prev.slice(0, 1)) {          // only the line right before, and only if it runs straight into it
+        for (const p of prev.slice(0, CFG.crudeRuns ? 1 : 0)) {          // only the line right before, and only if it runs straight into it
           if (nextS - p.e > 0.6 || p.setupHidden || (p.e - p.s) > 3.5) break;
           p.setupHidden = true; nextS = p.s;
           S.windows.push({ s: p.s - 0.1, e: p.e + 0.1, src: p.src, word: '(joke)', cat: [...M.lineCats][0], cue: p });
           if (CFG.dumpCues) post('cue', { s: +p.s.toFixed(2), e: +p.e.toFixed(2), src: p.src, dolphin: 'joke-setup', text: p.text });
         }
       }
-      else if (ch && c.s >= ch.end - 0.5 && c.s - ch.end < 1.2 && c.e - ch.start < 9 && (ch.n = (ch.n || 0) + 1) <= 2) {   // at most 2 follow-up lines
+      else if (CFG.crudeRuns && ch && c.s >= ch.end - 0.5 && c.s - ch.end < 1.2 && c.e - ch.start < 9 && (ch.n = (ch.n || 0) + 1) <= 2) {   // at most 2 follow-up lines
         hitsNow = [{ cs: 0, ce: c.text.length, word: '(joke)', cat: [...M.lineCats][0], ti: 0 }];
         ch.end = c.e;
         c.crudeRun = true;
@@ -307,7 +316,7 @@
     if (S.heard && S.heard.length && hitsNow.length) { const o = offsetOf(c.src); snapToHeard(S.heard.filter((w) => w.e > c.s + o - 1 && w.s < c.e + o + 1)); }
     S.windows.sort((a, b) => a.s - b.s);
     // clean the text of native cues in place so the shown captions are clean too
-    if (c.vtt && CFG.cleanCaptions) { try { const cl = c.crudeRun ? '\u{1F42C}' : M.censorLine(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
+    if (c.vtt && CFG.cleanCaptions) { try { const cl = c.crudeRun ? '[crude: same joke] \u{1F42C}' : M.censorLine(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
   }
 
   /** word lists changed (e.g. a per-channel rule): rebuild the matcher and every scheduled dolphin */
@@ -961,9 +970,31 @@
     return null;
   }
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'TEMPLATE', 'INPUT', 'CODE', 'PRE', 'svg', 'SVG']);
+  /** a player caption that holds a crude joke: the whole caption becomes "[crude] 🐬" (its words can be split over
+   *  several pieces of text, so the line is read whole) */
+  const crudeCap = (tn) => {
+    if (!M.lineCats.size) return false;
+    const cap = capContainer(tn);
+    if (!cap) return false;
+    const nodes = []; const w = document.createTreeWalker(cap, NodeFilter.SHOW_TEXT); let n;
+    while ((n = w.nextNode())) nodes.push(n);
+    const full = nodes.map((x) => (x.__dfwCens != null && x.nodeValue === x.__dfwCens ? x.__dfwOrig : x.nodeValue) || '').join(' ');
+    const hits = M.find(full);
+    if (!hits.some((h) => M.lineCats.has(h.cat))) return false;
+    const label = M.crudeLabel(hits);
+    nodes.forEach((x, i) => {
+      const c = i === 0 ? label : '';
+      if (x.nodeValue === c) return;
+      if (x.__dfwCens == null || x.nodeValue !== x.__dfwCens) x.__dfwOrig = x.nodeValue;
+      x.__dfwCens = c; x.nodeValue = c;
+    });
+    return true;
+  };
   const censorNode = (tn) => {
     const v = tn.nodeValue;
-    if (!v || v === tn.__dfwCens || !M.pre.test(v)) return false;
+    if (!v || v === tn.__dfwCens) return false;
+    if (CFG.cleanCaptions && crudeCap(tn)) return true;
+    if (!M.pre.test(v)) return false;
     const pe = tn.parentElement;
     if (!pe || SKIP_TAGS.has(pe.tagName) || pe.isContentEditable) return false;
     const c = M.censor(v);
@@ -974,7 +1005,7 @@
   const rawText = (el) => {
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let tn, out = '';
-    while ((tn = w.nextNode())) out += (tn.__dfwCens && tn.nodeValue === tn.__dfwCens ? tn.__dfwOrig : tn.nodeValue) + ' ';
+    while ((tn = w.nextNode())) out += (tn.__dfwCens != null && tn.nodeValue === tn.__dfwCens ? tn.__dfwOrig : tn.nodeValue) + ' ';
     return out;
   };
   let shown = { text: '', at: 0, el: null, hitUntil: 0 };
@@ -1259,7 +1290,7 @@
     if (key.startsWith('pre:') && Object.entries(S.sources).some(([k, o]) => k !== key && o.exact && o.cues > 0 && !k.startsWith('pre:'))) return false;   // exact captions win
     return so.exact || so.calibrated || !hasTrustedOther(key);
   };
-  const hasTrustedOther = (key) => Object.entries(S.sources).some(([k, s]) => k !== key && k !== 'ears' && (s.exact || s.calibrated) &&
+  const hasTrustedOther = (key) => Object.entries(S.sources).some(([k, s]) => k !== key && k !== 'ears' && k !== 'live' && k !== 'map' && (s.exact || s.calibrated) &&
     !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()));
   function activeWindowsAt(t, look = 0) {
     const out = [];
@@ -1392,7 +1423,8 @@
     }
     // Dolphin Ears pacing: on videos with no captions, keep the listener a little ahead of what you hear.
     // If it falls behind, wait a moment (like a short buffer) so no word slips through.
-    const earsOn = CFG.ears && CFG.safetyDelay && !EARS.drm && !EARS.pacingOff && EARS.sent > 0 && !haveCaptions() && isShow && !held;
+    // unlocked videos: keep a lead of heard sound (CFG.lookahead s), captions or not, so every word is placed before it plays
+    const earsOn = CFG.ears && CFG.safetyDelay && !EARS.drm && !EARS.pacingOff && EARS.sent > 0 && (!haveCaptions() || listenToo()) && isShow && !held;
     if (earsOn) {
       const lead = EARS.heardTo - t, heardAll = isFinite(v.duration) && EARS.heardTo >= v.duration - 0.6;   // to the very end
       if (!earsWait && !v.paused && lead < 0.35 && !heardAll) {
@@ -1414,7 +1446,7 @@
       // plain video files: the engine fetches ahead by itself, so a slow first answer (model waking up) is not a dead end
       const prog = !!PROG.src && PROG.src === (v.currentSrc || v.src);
       const limit = prog && EARS.heardTo < 0 ? 20 : 8;
-      if (!earsOn || lead >= 2 || (lead >= 0.8 && allHeard) || atEnd || waited > limit) {
+      if (!earsOn || lead >= (CFG.lookahead || 3) || (lead >= 0.8 && allHeard) || atEnd || waited > limit) {
         if (prog && waited > limit && lead < 0.35 && !atEnd) logEv('ears slow: playing on');
         else if (waited > limit && lead < 0.35 && !atEnd) {          // the stream doesn't load ahead while paused: stop pacing
           EARS.pacingOff = true;
@@ -1555,7 +1587,7 @@
   function hookVideo(v) {
     v.__dfwHooked = true;
     v.addEventListener('pause', () => chirpStop());
-    v.addEventListener('seeking', () => { chirpStop(); lastWin = null; });
+    v.addEventListener('seeking', () => { chirpStop(); lastWin = null; post('seek', { t: v.currentTime }); });
     v.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
       wireless = !!v.webkitCurrentPlaybackTargetIsWireless;
       post('airplay', { wireless });
@@ -1732,6 +1764,130 @@
   if (IS_TOP) setInterval(() => { try { context(); } catch (e) {} }, 1000);
 
   // ------------------------------------------------------------------ API for the app
+
+  // ------------------------------------------------------------------ the judge: live lanes put together
+  // Sound lane (live): the app hears its own sound twice a second, in overlapping 4 s windows, so each word is heard
+  // several times. Two engines + our referee score each word ("z"); captions add their vote here.
+  // Other lane: captions (which word, roughly when) and the saved map (exact, from earlier viewings).
+  // The judge: confirms words heard more than once, pins the rest of a caption line to the real speech, rewinds
+  // for a swear the captions missed, covers a bad sound that keeps going, and saves everything for next time.
+  const LIVE = { heard: [], anchors: [], snd: [], scenes: [], learned: { words: [], scenes: [] }, stats: { results: 0, confirmed: 0, pinned: 0, caught: 0, sounds: 0 }, lastSave: 0 };
+  const sig = (x) => 1 / (1 + Math.exp(-x));
+  function captionAt(t) {
+    for (const c of S.cues) {
+      if (!trusted(c.src) || c.src === 'live' || c.src === 'map') continue;
+      const o = offsetOf(c.src);
+      if (t >= c.s + o - 0.4 && t <= c.e + o + 0.4) return { c, o };
+    }
+    return null;
+  }
+  function liveResult(r) {
+    const v = mainVideo(); if (!v || !r) return;
+    LIVE.stats.results++;
+    const cw = r.captionWeight || 2.5;
+    // 1. confirm: the same word at the same moment, heard again by a later window
+    for (const w of r.words || []) {
+      const n = normText(w.w); if (!n) continue;
+      let h = LIVE.heard.find((x) => x.n === n && Math.abs(x.s - w.s) < 0.3);
+      if (!h) { h = { n, w: w.w, s: w.s, e: w.e, z: w.z, count: 0, by: new Set() }; LIVE.heard.push(h); }
+      h.count++; h.by.add(w.by); h.z = Math.max(h.z, w.z);
+      h.s = (h.s * (h.count - 1) + w.s) / h.count; h.e = Math.max(h.e, w.e);
+      const cap = captionAt(h.s);
+      h.cap = !!(cap && cap.c.norm && cap.c.norm.includes(n));
+      h.score = sig(h.z + (h.cap ? cw : 0) + (h.count >= 2 ? 1 : 0));
+      if (h.count === 2) LIVE.stats.confirmed++;
+      judgeWord(h, cap, v);
+    }
+    if (LIVE.heard.length > 600) LIVE.heard.splice(0, LIVE.heard.length - 600);
+    // 2. sounds
+    const sn = r.sounds || {};
+    if (sn.score != null && sn.t !== LIVE.lastSndT) { LIVE.lastSndT = sn.t; judgeSound(sn, sn.t || r.t0 + (r.dur || 4), v); }
+    if (now() - LIVE.lastSave > 20 && (LIVE.learned.words.length || LIVE.learned.scenes.length)) {
+      LIVE.lastSave = now(); post('learned', LIVE.learned); LIVE.learned = { words: [], scenes: [] };
+    }
+  }
+  function judgeWord(h, cap, v) {
+    const hits = M.find(h.w);
+    const bad = hits.length > 0 && !hits.every((x) => M.lineCats.has(x.cat));
+    // anchor: a heard word that sits in the caption line pins where the rest of that line is being said
+    if (cap && h.cap && h.score > 0.45) {
+      const c = cap.c, toks = c.text.split(/\s+/);
+      let idx = -1, pos = 0, cs = -1;
+      for (let i = 0; i < toks.length; i++) { if (normText(toks[i]) === h.n && idx < 0) { idx = i; cs = pos; } pos += toks[i].length + 1; }
+      if (idx >= 0) pinLine(c, cap.o, idx, h);
+    }
+    if (!bad || h.score < 0.5 || h.done) return;
+    h.done = true;
+    LIVE.learned.words.push({ s: +h.s.toFixed(2), e: +h.e.toFixed(2), w: hits[0].word, cat: hits[0].cat });
+    // was it covered? (the window that played, from captions, a map or listening ahead)
+    const covered = S.windows.some((w) => trusted(w.src) && w.s + offsetOf(w.src) <= h.e && w.e + offsetOf(w.src) >= h.s);
+    if (covered) return;
+    // missed by everything else: it just played. Put a dolphin exactly on it and back up so it's never heard.
+    src('live', 'live', true);
+    S.windows.push({ s: h.s - 0.06, e: h.e + 0.08, src: 'live', word: hits[0].word, cat: hits[0].cat, cue: { text: h.w, s: h.s, e: h.e }, exact: 'heard' });
+    S.windows.sort((a, b) => a.s - b.s);
+    LIVE.stats.caught++;
+    const t = v.currentTime;
+    if (CFG.safetyDelay && !v.paused && t - h.e < 4 && t > h.s) {
+      seekTo(v, Math.max(0, h.s - 0.6));
+      post('muted', { words: [hits[0].word], cat: hits[0].cat, t: h.s, how: 'live (went back)' });
+    }
+  }
+  /** a word of caption line c (token idx) was heard at h: re-place the line's upcoming bad words from the real pace */
+  function pinLine(c, o, idx, h) {
+    const toks = c.text.split(/\s+/);
+    const syl = toks.map((x) => /^[\[(♪]/.test(x) ? 0 : syllables(x) + 0.5);
+    const a = (LIVE.anchors = LIVE.anchors.filter((x) => x.c === c || now() - x.at < 20));
+    if (!a.some((x) => x.c === c && x.idx === idx)) a.push({ c, idx, s: h.s, e: h.e, at: now() });
+    const mine = a.filter((x) => x.c === c).sort((x, y) => x.idx - y.idx);
+    // the speaker's pace: from two anchors in this line if we have them, else from the line itself
+    let per = ((c.e - c.s) * 0.8) / Math.max(1, syl.reduce((p, q) => p + q, 0));
+    if (mine.length >= 2) {
+      const f = mine[0], l = mine[mine.length - 1];
+      let between = 0; for (let i = f.idx; i < l.idx; i++) between += syl[i];
+      if (between > 0 && l.s > f.s) per = (l.s - f.s) / between;
+    }
+    per = Math.min(0.35, Math.max(0.09, per));
+    const last = mine[mine.length - 1];
+    for (const w of S.windows) {
+      if (w.cue !== c || w.exact || w.word === '(joke)' || M.lineCats.has(w.cat)) continue;
+      // which token is this window's word?
+      let p = 0, ti = -1;
+      for (let i = 0; i < toks.length; i++) { if (w.said && normText(toks[i]).startsWith(normText(w.said)) && i > last.idx) { ti = i; break; } p += toks[i].length + 1; }
+      if (ti < 0) continue;
+      let before = 0; for (let i = last.idx + 1; i < ti; i++) before += syl[i];
+      const start = last.e + before * per, dur = syl[ti] * per;
+      const slack = 0.1 + 0.035 * before;
+      w.s = start - slack - o; w.e = start + dur + slack + 0.05 - o; w.exact = 'pinned';
+      LIVE.stats.pinned++;
+    }
+    S.windows.sort((x, y) => x.s - y.s);
+  }
+  function judgeSound(sn, t, v) {
+    LIVE.snd.push({ t, score: sn.score, gore: sn.gore || 0 });
+    if (LIVE.snd.length > 20) LIVE.snd.shift();
+    if (!CFG.liveSounds) return;
+    const recent = LIVE.snd.filter((x) => t - x.t < 1.6);
+    const intimate = recent.length >= 2 && recent.every((x) => x.score > 0.6);
+    const gore = (CFG.autoKinds || []).includes('gore') && recent.length >= 2 && recent.every((x) => x.gore > 0.75);
+    if (!intimate && !gore) return;
+    const kind = intimate ? 'sexual' : 'gore';
+    src('live', 'live', true);
+    const near = S.autoScenes.find((x) => x.src === 'live' && x.kind === kind && t - x.e < 3);
+    if (near) near.e = Math.max(near.e, t + 3);
+    else { S.autoScenes.push({ s: t - 0.5, e: t + 4, kind, src: 'live', auto: true }); LIVE.stats.sounds++; post('scene', { auto: kind, action: 'cover', how: 'heard' }); }
+    LIVE.learned.scenes.push({ s: +(t - 2.5).toFixed(1), e: +(t + 0.5).toFixed(1), kind });
+  }
+  /** the saved map for this show: exact words and scenes from earlier viewings, known ahead of time */
+  function loadMap(m) {
+    if (!m) return 0;
+    src('map', 'map', true);
+    let n = 0;
+    for (const w of m.words || []) { S.windows.push({ s: w.s - 0.06, e: w.e + 0.08, src: 'map', word: w.w, cat: w.cat || 'strong', cue: { text: w.w, s: w.s, e: w.e }, exact: 'map' }); n++; }
+    for (const sc of m.scenes || []) { S.autoScenes.push({ s: sc.s, e: sc.e, kind: sc.kind, src: 'map', auto: true }); n++; }
+    S.windows.sort((a, b) => a.s - b.s);
+    return n;
+  }
   const api = {
     configure(json, tok) {
       if (tok !== TOKEN) return false;
@@ -1745,6 +1901,8 @@
       for (let i = 0; i < window.frames.length; i++) try { window.frames[i].postMessage({ __dfw: 'cfg', c, tok }, '*'); } catch (e) {}
       return true;
     },
+    live(r, tok) { if (tok !== TOKEN) return false; try { liveResult(r); } catch (e) { logEv('live ' + e); } return LIVE.stats; },
+    loadMap(m, tok) { if (tok !== TOKEN) return 0; return loadMap(m); },
     coverClips(list, tok) {
       if (tok !== TOKEN || !Array.isArray(list)) return false;
       for (const c of coverClips) try { URL.revokeObjectURL(c.url); } catch (e) {}

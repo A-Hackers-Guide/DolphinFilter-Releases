@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.3.2",
-          "buildVersion": "48",
+          "version": "1.4.0",
+          "buildVersion": "49",
           "date": "2026-12-26",
-          "localizedDescription": "Your own dolphins: add pictures, videos and sounds (Settings > Your dolphins). Each cover and chirp picks one at random, from a random point.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.2-48/DolphinFilter.ipa",
-          "size": 1628961,
+          "localizedDescription": "1.4.0: Live listening on locked services (Disney+ and others): the app hears its own sound as it plays and checks each word several times. Bad words written on screen get covered on unlocked videos. Crude caption lines now say what kind of thing was hidden, like [crude: body joke], and only that line is hidden. Fixed listening falling behind on YouTube.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.0-49/DolphinFilter.ipa",
+          "size": 1632205,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.3.2",
+      "version": "1.4.0",
       "versionDate": "2026-12-26",
-      "versionDescription": "Your own dolphins: add pictures, videos and sounds (Settings > Your dolphins). Each cover and chirp picks one at random, from a random point.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.2-48/DolphinFilter.ipa",
-      "size": 1628961,
+      "versionDescription": "1.4.0: Live listening on locked services (Disney+ and others): the app hears its own sound as it plays and checks each word several times. Bad words written on screen get covered on unlocked videos. Crude caption lines now say what kind of thing was hidden, like [crude: body joke], and only that line is hidden. Fixed listening falling behind on YouTube.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.0-49/DolphinFilter.ipa",
+      "size": 1632205,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
