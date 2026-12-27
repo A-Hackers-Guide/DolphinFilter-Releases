@@ -869,8 +869,8 @@
   }
 
   // ------------------------------------------------------------------ video helpers
-  const videos = () => [...document.querySelectorAll('video')];
-  const media = () => [...document.querySelectorAll('video, audio')];
+  const videos = () => [...document.querySelectorAll('video:not([data-dfw-own])')];       // never the filter's own cover clip
+  const media = () => [...document.querySelectorAll('video:not([data-dfw-own]), audio')];
   function mainVideo() {
     let best = null, area = 0;
     for (const v of videos()) {
@@ -1211,10 +1211,11 @@
       const buf = userBufs[Math.floor(Math.random() * userBufs.length)];
       const src = ac.createBufferSource();
       src.buffer = buf; src.loop = buf.duration < D;
-      g.gain.setValueAtTime(vol * 5, t0);
+      const from = buf.duration > D + 0.2 ? Math.random() * (buf.duration - D - 0.1) : 0;   // a random point in the recording
       g.gain.setValueAtTime(vol * 5, t0 + D - 0.04);
       g.gain.linearRampToValueAtTime(0, t0 + D);
-      src.connect(g); src.start(t0); src.stop(t0 + D + 0.02);
+      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol * 5, t0 + 0.015);   // no click at a random start
+      src.connect(g); src.start(t0, from); src.stop(t0 + D + 0.02);
       chirpNodes.push(src);
     } else {
       if (!noise) { noise = ac.createBuffer(1, 2048, ac.sampleRate); const d = noise.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1; }
@@ -1293,6 +1294,32 @@
     if (!on) chirpStop();
     muting = on; muteReason = why;
   }
+  // the family's own dolphins: pictures (CFG.coverPool) and silent clips (sent once per page as blobs)
+  const coverClips = [];
+  let coverVid = null;
+  function pickCover(el, allowClip) {
+    const pics = (CFG.coverPool || []).concat(CFG.coverImage ? [CFG.coverImage] : []);
+    const n = pics.length + (allowClip ? coverClips.length : 0);
+    if (!n) return;
+    const k = Math.floor(Math.random() * n);
+    if (k >= pics.length) {
+      if (!coverVid) {
+        coverVid = document.createElement('video');
+        coverVid.muted = true; coverVid.loop = true; coverVid.playsInline = true; coverVid.setAttribute('playsinline', '');
+        coverVid.setAttribute('data-dfw-own', '1');
+        Object.assign(coverVid.style, { width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', display: 'block' });
+      }
+      const clip = coverClips[k - pics.length];
+      if (coverVid.src !== clip.url) coverVid.src = clip.url;
+      const go = () => { try { coverVid.currentTime = Math.random() * Math.max(0, (coverVid.duration || clip.dur || 0) - 6); } catch (e) {} coverVid.play().catch(() => {}); };
+      if (coverVid.readyState >= 1) go(); else coverVid.addEventListener('loadedmetadata', go, { once: true });
+      if (coverVid.parentElement !== el) el.appendChild(coverVid);
+      el.style.backgroundImage = 'none';
+    } else {
+      if (coverVid && coverVid.parentElement === el) { coverVid.pause(); coverVid.remove(); }
+      el.style.backgroundImage = 'url(' + pics[k] + ')';
+    }
+  }
   function cover(on, rect) {
     if (!coverEl) {
       coverEl = document.createElement('div');
@@ -1300,6 +1327,8 @@
       if (CFG.coverImage) coverEl.style.backgroundImage = 'url(' + CFG.coverImage + ')';
       (document.body || document.documentElement).appendChild(coverEl);
     }
+    if (on && !covering) pickCover(coverEl, true);
+    if (!on && covering && coverVid) coverVid.pause();
     if (on && rect) {
       Object.assign(coverEl.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px', display: 'block' });
       if (coverEl.parentElement !== (document.fullscreenElement || document.webkitFullscreenElement || document.body)) {
@@ -1661,8 +1690,9 @@
     eyes.patches.forEach((b, i) => {
       let el = eyesEls[i];
       if (!el) { el = document.createElement('div'); el.className = '__dfw_cover'; eyesEls.push(el); }
+      if (el.style.display !== 'block') { const pics = (CFG.coverPool || []).concat(CFG.coverImage ? [CFG.coverImage] : []); if (pics.length) el.__dfwPic = pics[Math.floor(Math.random() * pics.length)]; }
       if (el.parentElement !== host) host.appendChild(el);
-      if (CFG.coverImage) el.style.backgroundImage = 'url(' + CFG.coverImage + ')';
+      if (el.__dfwPic || CFG.coverImage) el.style.backgroundImage = 'url(' + (el.__dfwPic || CFG.coverImage) + ')';
       const grow = 0.12, bw = b[2] - b[0], bh = b[3] - b[1];
       const x0 = Math.max(0, b[0] - bw * grow), y0 = Math.max(0, b[1] - bh * grow), x1 = Math.min(1, b[2] + bw * grow), y1 = Math.min(1, b[3] + bh * grow);
       Object.assign(el.style, { display: 'block', left: px + x0 * pw + 'px', top: py + y0 * ph + 'px', width: (x1 - x0) * pw + 'px', height: (y1 - y0) * ph + 'px', borderRadius: '18px' });
@@ -1714,6 +1744,19 @@
       if (c.sounds) userLoaded = '';
       for (let i = 0; i < window.frames.length; i++) try { window.frames[i].postMessage({ __dfw: 'cfg', c, tok }, '*'); } catch (e) {}
       return true;
+    },
+    coverClips(list, tok) {
+      if (tok !== TOKEN || !Array.isArray(list)) return false;
+      for (const c of coverClips) try { URL.revokeObjectURL(c.url); } catch (e) {}
+      coverClips.length = 0;
+      for (const c of list) {
+        try {
+          const bin = atob(c.b64), u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          coverClips.push({ url: URL.createObjectURL(new Blob([u8], { type: c.mime || 'video/mp4' })), dur: c.dur || 0 });
+        } catch (e) {}
+      }
+      return coverClips.length;
     },
     panic(on, tok) {
       if (tok !== TOKEN) return false;

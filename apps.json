@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.3.1",
-          "buildVersion": "47",
+          "version": "1.3.2",
+          "buildVersion": "48",
           "date": "2026-12-26",
-          "localizedDescription": "Tighter dolphins: only the bad word is covered, not the words around it (exact on YouTube). Hide crude jokes no longer mutes whole long parts.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.1-47/DolphinFilter.ipa",
-          "size": 1581683,
+          "localizedDescription": "Your own dolphins: add pictures, videos and sounds (Settings > Your dolphins). Each cover and chirp picks one at random, from a random point.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.2-48/DolphinFilter.ipa",
+          "size": 1628961,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.3.1",
+      "version": "1.3.2",
       "versionDate": "2026-12-26",
-      "versionDescription": "Tighter dolphins: only the bad word is covered, not the words around it (exact on YouTube). Hide crude jokes no longer mutes whole long parts.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.1-47/DolphinFilter.ipa",
-      "size": 1581683,
+      "versionDescription": "Your own dolphins: add pictures, videos and sounds (Settings > Your dolphins). Each cover and chirp picks one at random, from a random point.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.2-48/DolphinFilter.ipa",
+      "size": 1628961,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
