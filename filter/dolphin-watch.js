@@ -940,6 +940,7 @@
           cands.push(Math.round((w.s - (c.s + frac * (c.e - c.s))) * 2) / 2);
           if (++found > 40) break;            // a very common word: too many places to say anything
         }
+        if (so.anchors) for (const an of so.anchors) { if (an.w === n && cands.length < 40) cands.push(Math.round((w.s - an.t) * 2) / 2); }
         if (cands.length) { for (const bin of cands) A.votes.set(bin, (A.votes.get(bin) || 0) + 1 / cands.length); A.n++; }
       }
       if (A.n < 6) continue;
@@ -959,19 +960,35 @@
       if (so.kind !== 'outside' || so.cues < 5) continue;
       const refs = Object.entries(S.sources).filter(([k, o]) => k !== key && o.kind !== 'outside' && !LISTENERS.has(k) && o.cues > 5 && (o.exact || o.calibrated || o.aligned));
       if (!refs.length) continue;
-      const byText = new Map();
-      for (const c of S.cues) if (refs.some(([k]) => k === c.src) && c.norm && c.norm.length >= 12) byText.set(c.norm, c.s + offsetOf(c.src));
-      const offs = [];
+      // the same line, even split up differently, starts with the same 14 letters (common short lines are left out)
+      const refKeys = new Set(refs.map(([k]) => k));
+      const byText = new Map(), seen = new Map();
       for (const c of S.cues) {
-        if (c.src !== key || !c.norm || c.norm.length < 12) continue;
-        const at = byText.get(c.norm);
-        if (at != null) offs.push(at - c.s);
+        if (!refKeys.has(c.src) || !c.norm || c.norm.length < 14) continue;
+        const k = c.norm.slice(0, 14);
+        seen.set(k, (seen.get(k) || 0) + 1);
+        byText.set(k, c.s + offsetOf(c.src));
       }
-      if (offs.length < 4) continue;
-      offs.sort((a, b) => a - b);
-      const med = offs[offs.length >> 1];
-      const agree = offs.filter((o) => Math.abs(o - med) < 0.4).length;
-      if (agree < 4 || agree < offs.length * 0.5) continue;
+      const votes = new Map();
+      let tries = 0;
+      for (const c of S.cues) {
+        if (c.src !== key || !c.norm || c.norm.length < 14) continue;
+        const k = c.norm.slice(0, 14);
+        if (seen.get(k) !== 1) continue;
+        const at = byText.get(k);
+        if (at == null) continue;
+        tries++;
+        const b = Math.round((at - c.s) * 2) / 2;
+        votes.set(b, (votes.get(b) || 0) + 1);
+      }
+      let best = null, bs = 0;
+      for (const b of votes.keys()) { const v = (votes.get(b - 0.5) || 0) + votes.get(b) + (votes.get(b + 0.5) || 0); if (v > bs) { bs = v; best = b; } }
+      if (so.lastTries !== tries) { so.lastTries = tries; post('diag', { t: 0, muting: false, windows: S.windows.length, next: null, sources: 'outside lining up: ' + tries + ' matching lines, best ' + bs + ' at ' + best }); }
+      if (best == null || bs < 3 || bs < tries * 0.4) continue;
+      // fine-tune inside the winning half second
+      const near = []; for (const c of S.cues) { if (c.src !== key || !c.norm || c.norm.length < 14) continue; const k = c.norm.slice(0, 14); const at = seen.get(k) === 1 ? byText.get(k) : null; if (at != null && Math.abs(at - c.s - best) <= 0.75) near.push(at - c.s); }
+      near.sort((a, b) => a - b);
+      const med = near.length ? near[near.length >> 1] : best, agree = bs;
       if (!so.aligned || Math.abs(so.offset - med) > 0.25) {
         so.offset = med; so.aligned = true; so.calibrated = true;
         post('calibrated', { source: key, offset: +med.toFixed(2), by: 'matching lines', votes: agree });
@@ -1213,7 +1230,7 @@
     const n = normText(text);
     if (n.length < 8) return;
     for (const [key, so] of Object.entries(S.sources)) {
-      if (so.exact || so.aligned) continue;          // lined up from heard words: that beats on-screen timing
+      if (so.exact || so.aligned || so.kind === 'outside') continue;   // lined up from heard words (or an outside file): not by on-screen timing
       // which cue of this source is the one on screen? closest start to t (with its current offset), same text
       let best = null, bd = 1e9;
       for (const c of S.cues) {
@@ -1421,6 +1438,7 @@
   function chirpStart(dur) {
     if (!CFG.chirp || !ac || ac.state !== 'running') return;
     chirpStop();
+    if (chirpFor && sayInstead(chirpFor, dur)) return;     // the movie plan's replacement word
     loadUserSounds();
     const t0 = ac.currentTime + 0.005;
     const g = ac.createGain();
@@ -1514,12 +1532,12 @@
       if (!trusted(w.src)) continue;
       const o = offsetOf(w.src), [ws, we] = winSpan(w);
       if (ws + o - 0.04 <= t + look && t < we + o) out.push(w);
-      if (w.s + o > t + look + 30) break;
+      // (no early stop: sources on shifted clocks make this list out of playback order)
     }
     return out;
   }
   const sceneAt = (t) => (CFG.scenes || []).find((sc) => t >= sc.s && t < sc.e) ||
-    (CFG.autoScenes ? S.autoScenes.find((sc) => trusted(sc.src) && t >= sc.s + offsetOf(sc.src) && t < sc.e + offsetOf(sc.src)) : null);
+    S.autoScenes.find((sc) => (CFG.autoScenes || (S.sources[sc.src] && S.sources[sc.src].blp)) && trusted(sc.src) && t >= sc.s + offsetOf(sc.src) && t < sc.e + offsetOf(sc.src)) || null;   // a movie plan's scenes always apply
 
   let lastScene = null;
   let muting = false, muteReason = '', prevMuted = new WeakMap(), panic = false, lastWin = null;
@@ -1635,11 +1653,12 @@
       if (CFG.coverImage) coverEl.style.backgroundImage = 'url(' + CFG.coverImage + ')';
       (document.body || document.documentElement).appendChild(coverEl);
     }
-    if (on && (!covering || (kind || 'other') !== coverKind)) {
+    if (on && (!covering || (kind || 'other') !== coverKind || (coverStory && coverSay.textContent !== '\u{1F42C} ' + coverStory))) {
       if (!covering) pickCover(coverEl, true);
       coverKind = kind || 'other';
       const list = COVER_SAY[coverKind] || COVER_SAY.other;
-      coverSay.textContent = list[Math.floor(Math.random() * list.length)];
+      // the movie plan's story note keeps the plot clear while the scene is covered
+      coverSay.textContent = coverStory ? '\u{1F42C} ' + coverStory : list[Math.floor(Math.random() * list.length)];
       coverSay.style.display = CFG.coverMessage === false ? 'none' : 'block';
     }
     if (!on && covering && coverVid) coverVid.pause();
@@ -1813,6 +1832,7 @@
     }
     const wantCover = panic || (sc && scAction === 'cover');
     if (wantCover && wireless && sc && !panic) { seekTo(v, scEnd + 0.05); return; }   // covers can't reach a direct-AirPlay TV: skip instead
+    coverStory = (!panic && sc && sc.story) || '';
     if (wantCover) cover(true, v.getBoundingClientRect(), panic ? 'other' : (sc && sc.kind) || 'other'); else if (covering) cover(false);
 
     // words
@@ -1825,7 +1845,7 @@
     const wins = activeWindowsAt(t);
     if (CFG.neverMiss !== false && !wins.length) {             // never miss: every caption source counts, trusted or not
       for (const w of S.windows) {
-        if (w.s - 2 > t + 30) break;
+
         if (LISTENERS.has(w.src)) continue;
         if (S.sources[w.src] && S.sources[w.src].kind === 'outside' && !S.sources[w.src].aligned) continue;
         if (w.src.startsWith('yt:')) { const id = currentYouTubeId(); if (id && w.src !== 'yt:' + id) continue; }
@@ -1838,6 +1858,7 @@
     const wantMute = panic || (sc && sc.action === 'mute') || wantCover || wins.length > 0 || fb || noSafety;
     if (wantMute) {
       const w = wins[0];
+      chirpFor = w || null;
       const until = w ? (w.e + offsetOf(w.src) - t) : fb ? fallbackUntil - t : 1.0;
       if (!muting && w && w !== lastWin) {
         lastWin = w; S.stats.muted++;
@@ -2081,8 +2102,112 @@
     }
     return null;
   }
+  // ---- movie plan: replacement words spoken in a computer voice you picked, instead of a chirp
+  let PLAN = null, chirpFor = null, coverStory = '';
+  const VOICE = {};                                        // masked word -> decoded clip of its replacement
+  const maskWord = (w) => { w = String(w || '').toLowerCase(); return w.length > 2 ? w[0] + '*'.repeat(w.length - 1) : w; };
+  async function setVoices(map) {
+    for (const [k, b64] of Object.entries(map || {})) {
+      try {
+        const bin = atob(b64), u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        if (!ac) continue;
+        VOICE[k] = await ac.decodeAudioData(u.buffer);
+      } catch (e) {}
+    }
+    return Object.keys(VOICE).length;
+  }
+  function sayInstead(w, D) {
+    if (!PLAN || !w || !ac || ac.state !== 'running') return false;
+    const k = String(w.word || '').includes('*') ? String(w.word).toLowerCase() : maskWord(w.word);
+    const buf = VOICE[k];
+    if (!buf) return false;
+    const t0 = ac.currentTime + 0.005, src = ac.createBufferSource(), g = ac.createGain();
+    src.buffer = buf;
+    src.playbackRate.value = Math.max(0.85, Math.min(1.6, buf.duration / Math.max(0.2, D)));   // fit the gap, still sounds like speech
+    g.gain.value = 0.9 * (CFG.chirpVolume == null ? 1 : CFG.chirpVolume);
+    src.connect(g).connect(ac.destination); src.start(t0);
+    chirpNodes.push(src);
+    return true;
+  }
+  // ---- review: everything heard and decided, kept so it can be saved as a .blp (never any sound)
+  const REVIEW = { heard: [], spans: [], marks: [] };
+  function reviewNote(r) {
+    const ws = r.words || [];
+    if (ws.length) {
+      const a = Math.min(...ws.map((w) => w.s)), b = Math.max(...ws.map((w) => w.e));
+      const last = REVIEW.spans[REVIEW.spans.length - 1];
+      if (last && a <= last[1] + 1.5) last[1] = Math.max(last[1], b); else REVIEW.spans.push([a, b]);
+    }
+    for (const w of ws) if (!REVIEW.heard.some((x) => Math.abs(x.s - w.s) < 0.08 && x.w === w.w)) REVIEW.heard.push({ w: w.w, s: w.s, e: w.e, z: w.z });
+    if (REVIEW.heard.length > 60000) REVIEW.heard.splice(0, 10000);
+  }
+  /** the timeline everything is saved on: a lined-up full caption file if there is one, else the best lined-up captions */
+  function reviewRef() {
+    let best = null, n = 0;
+    for (const [k, so] of Object.entries(S.sources)) {
+      if (LISTENERS.has(k) || !(so.aligned || so.calibrated || so.exact)) continue;
+      const score = so.cues + (so.kind === 'outside' ? 1e6 : 0);
+      if (score > n) { n = score; best = k; }
+    }
+    return best;
+  }
+  function reviewDump() {
+    const v = mainVideo();
+    const ref = reviewRef();
+    if (!ref) return { ok: false, why: 'the captions are not lined up with the sound yet' };
+    const off = offsetOf(ref), toRef = (t) => +(t - off).toFixed(3);
+    const mask = (w) => { w = String(w || ''); return w.length > 2 ? w[0] + '*'.repeat(w.length - 1) : w; };
+    const lines = S.cues.filter((c) => c.src === ref).map((c) => ({ s: +c.s.toFixed(3), e: +c.e.toFixed(3), text: c.text }));
+    const bleeps = [];
+    for (const w of S.windows) {
+      const so = S.sources[w.src];
+      if (!so || (!LISTENERS.has(w.src) && !trusted(w.src))) continue;
+      const [a, b] = winSpan(w), o = offsetOf(w.src);
+      const how = w.exact === 'heard' ? (LISTENERS.has(w.src) ? 'heard' : 'heard+captions') : w.exact === 'blp' ? 'blp' : (so.kind || 'captions');
+      bleeps.push({ s: toRef(a + o), e: toRef(b + o), cat: w.cat, how, conf: /heard/.test(how) ? 0.95 : 0.85, w: mask(w.word) });
+    }
+    const scenes = S.autoScenes.filter((x) => LISTENERS.has(x.src) || trusted(x.src))
+      .map((x) => ({ s: toRef(x.s + offsetOf(x.src)), e: toRef(x.e + offsetOf(x.src)), kind: x.kind, how: x.src === 'live' ? 'heard' : 'sound tags' }));
+    const anchors = REVIEW.heard.filter((w) => normText(w.w).length >= 5 && (w.z == null || w.z > 1)).map((w) => ({ t: toRef(w.s), w: normText(w.w) }));
+    const training = REVIEW.heard.map((w) => {
+      const bad = M.find(String(w.w)).length > 0;
+      const cap = S.windows.some((x) => !LISTENERS.has(x.src) && trusted(x.src) && x.s + offsetOf(x.src) <= w.e + 0.3 && x.e + offsetOf(x.src) >= w.s - 0.3);
+      return { w: mask(w.w), bad, cap, z: w.z, s: toRef(w.s) };
+    });
+    const made = new Set(['captions']);
+    if (S.sources[ref].kind === 'outside') made.add('outside');
+    if (REVIEW.heard.length) made.add('listening');
+    if (scenes.length) made.add('sounds');
+    if (REVIEW.marks.length) made.add('you');
+    return { ok: true, timeline: ref, duration: v && isFinite(v.duration) ? toRef(v.duration) : null, lines, bleeps, scenes,
+      heard: REVIEW.spans.map(([a, b]) => [toRef(a), toRef(b)]), anchors: anchors.slice(-20000), training: training.slice(-20000),
+      marks: REVIEW.marks.map((m) => ({ t: toRef(m.t), what: m.what })), made_by: [...made] };
+  }
+  /** a saved .blp: lined up like outside captions, then every bleep and scene applies exactly as written */
+  function loadBlp(d) {
+    if (!d || d.format !== 'blp') return 0;
+    const plan = d.plan || {};
+    if (plan.on !== true) return -1;                       // a movie plan is used only once you turn it on for that movie
+    PLAN = plan;
+    const allowW = new Set((plan.allow && plan.allow.words) || []), allowS = new Set((plan.allow && plan.allow.scenes) || []);
+    d = Object.assign({}, d, { bleeps: (d.bleeps || []).filter((b) => !allowW.has(b.cat)), scenes: (d.scenes || []).filter((x) => !allowS.has(x.kind)) });
+    const key = 'blp:' + String(d.title || 'saved').slice(0, 40);
+    const so = src(key, 'outside', false);
+    so.blp = true;
+    for (const c of d.lines || []) addCue({ s: +c.s, e: +c.e, text: String(c.text || ''), src: key });
+    for (const b of d.bleeps || []) S.windows.push({ s: +b.s, e: +b.e, src: key, word: b.w || b.cat, cat: b.cat || 'strong', cue: { text: '', s: +b.s, e: +b.e }, exact: 'blp' });
+    for (const x of d.scenes || []) S.autoScenes.push({ s: +x.s, e: +x.e, kind: x.kind || 'scary', src: key, auto: true, story: plan.story !== false ? x.story : '' });
+    S.windows.sort((a, b) => a.s - b.s);
+    // heard anchors line it up even where the service has no captions
+    if (d.anchors && d.anchors.length) so.anchors = d.anchors;
+    logEv('.blp loaded: ' + (d.bleeps || []).length + ' bleeps, ' + (d.scenes || []).length + ' scenes');
+    try { alignBetween(); } catch (e) {}
+    return (d.bleeps || []).length;
+  }
   function liveResult(r) {
     const v = mainVideo(); if (!v || !r) return;
+    try { reviewNote(r); } catch (e) {}
     try { alignFromHeard((r.words || []).filter((w) => w.z > 1)); } catch (e) {}
     LIVE.stats.results++;
     const cw = r.captionWeight || 2.5;
@@ -2240,6 +2365,11 @@
     status() { return { lines: S.cues.length, words: S.windows.length, sources: S.sources, stats: S.stats }; },
     eyes(dets, tok) { if (tok !== TOKEN) return; eyesResult(dets); },
     outside(cues, name, tok) { if (tok !== TOKEN) return 0; return outsideCaptions(cues, name); },
+    reviewDump(tok) { if (tok !== TOKEN) return null; return reviewDump(); },
+    loadBlp(d, tok) { if (tok !== TOKEN) return 0; return loadBlp(d); },
+    voices(map, tok) { if (tok !== TOKEN) return 0; return setVoices(map); },
+    mark(what, tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v) REVIEW.marks.push({ t: v.currentTime, what }); },
+    review(on, tok) { if (tok !== TOKEN) return; CFG.reviewing = !!on; },
     ears(words, tok, heardTo) { if (tok !== TOKEN) return; earsResult(words, heardTo); },
     earsLocked(tok) { if (tok !== TOKEN) return; EARS.drm = true; post('ears', { state: 'drm', why: 'engine' }); },
     eyesAhead(frames, sid, ok, tok) { if (tok !== TOKEN) return; aheadResult(frames, sid, ok); },
