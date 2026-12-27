@@ -916,7 +916,42 @@
     }
     S.windows.sort((a, b) => a.s - b.s);
   }
+  /** Line captions up with the real sound: words a listener heard (exact video times) are looked up in each caption
+   *  source; the time shift most matches agree on is that source's offset. Works for any shift (Disney+ caption times
+   *  can be minutes away from the video clock). */
+  const ALIGN = {};
+  function alignFromHeard(words) {
+    const good = words.filter((w) => normText(w.w).length >= 5 && !/^(there|their|about|would|could|should|right|thing|think|going|really|people|because|what's|that's)$/i.test(normText(w.w)));
+    if (!good.length) return;
+    for (const [key, so] of Object.entries(S.sources)) {
+      if (LISTENERS.has(key) || so.cues < 5) continue;
+      const A = ALIGN[key] = ALIGN[key] || { votes: new Map(), n: 0 };
+      for (const w of good) {
+        const n = normText(w.w);
+        let found = 0; const cands = [];
+        for (const c of S.cues) {
+          if (c.src !== key) continue; if (c._n == null) c._n = normText(c.text); if (!c._n.includes(n)) continue;
+          // where in the line the word sits says roughly when it was said in the caption's own clock
+          const frac = (c._n.indexOf(n) + n.length / 2) / Math.max(1, c._n.length);
+          cands.push(Math.round((w.s - (c.s + frac * (c.e - c.s))) * 2) / 2);
+          if (++found > 40) break;            // a very common word: too many places to say anything
+        }
+        if (cands.length) { for (const bin of cands) A.votes.set(bin, (A.votes.get(bin) || 0) + 1 / cands.length); A.n++; }
+      }
+      if (A.n < 6) continue;
+      // the winning shift: the best 1.5 s neighbourhood, and it must clearly beat the runner-up
+      const sum = (b) => [-1, -0.5, 0, 0.5, 1].reduce((t, k) => t + (A.votes.get(b + k) || 0), 0);
+      let best = null, bs = 0, second = 0;
+      for (const b of A.votes.keys()) { const v = sum(b); if (v > bs) { if (best == null || Math.abs(b - best) > 2) second = bs; bs = v; best = b; } else if (Math.abs(b - best) > 2 && v > second) second = v; }
+      if (best == null || bs < 3 || bs < second * 1.8) continue;
+      if (Math.abs(so.offset - best) > 0.4 || !so.calibrated) {
+        so.offset = best; so.calibrated = true; so.aligned = true;
+        post('calibrated', { source: key, offset: +best.toFixed(2), by: 'heard words', votes: +bs.toFixed(1) });
+      }
+    }
+  }
   function earsResult(words, heardTo) {
+    try { alignFromHeard(words); } catch (e) {}
     if (heardTo != null && isFinite(heardTo)) EARS.heardTo = Math.max(EARS.heardTo, heardTo);
     if (!words || !words.length) return;
     if (haveCaptions()) {
@@ -1077,10 +1112,30 @@
   const rawText = (el) => {
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let tn, out = '';
-    while ((tn = w.nextNode())) out += (tn.__dfwCens != null && tn.nodeValue === tn.__dfwCens ? tn.__dfwOrig : tn.nodeValue) + ' ';
+    while ((tn = w.nextNode())) out += (tn.__dfwCens != null && tn.nodeValue === tn.__dfwCens ? tn.__dfwOrig : tn.nodeValue);   // as the screen shows it: no extra spaces
     return out;
   };
   let shown = { text: '', at: 0, el: null, hitUntil: 0 };
+  /** clean one shown caption line as a whole (its words can be split over many pieces of text) */
+  function cleanWholeCaption(el, raw) {
+    const guard = () => requestAnimationFrame(() => {      // never let a bad word show: hide the line if one is still there
+      const bad = M.find(el.textContent || '').length > 0;
+      if (bad && !el.__dfwHid) { el.style.setProperty('visibility', 'hidden', 'important'); el.__dfwHid = true; }
+      else if (!bad && el.__dfwHid) { el.style.removeProperty('visibility'); el.__dfwHid = false; }
+    });
+    const hits = M.find(raw);
+    if (!hits.length) { guard(); return; }
+    const nodes = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+    while ((n = w.nextNode())) nodes.push(n);
+    const clean = hits.some((h) => M.lineCats.has(h.cat)) ? M.crudeLabel(hits) : M.censorLine(raw.replace(/\s+/g, ' ').trim());
+    nodes.forEach((x, i) => {
+      const c = i === 0 ? clean : '';
+      if (x.nodeValue === c) return;
+      if (x.__dfwCens == null || x.nodeValue !== x.__dfwCens) x.__dfwOrig = x.nodeValue;
+      x.__dfwCens = c; x.nodeValue = c;
+    });
+    guard();
+  }
   function onCaptionShown(el) {
     const v = mainVideo();
     const raw = rawText(el);
@@ -1088,6 +1143,7 @@
     if (!text || text === shown.text) return;
     shown = { text, at: v ? v.currentTime : 0, el, hitUntil: 0 };
     if (CFG.hideCaptions || AUTOCC.hidden) el.setAttribute('data-dfw-cap', '1');
+    if (CFG.cleanCaptions !== false) cleanWholeCaption(el, raw);
     if (!v) return;
     calibrate(text, v.currentTime);
     // anything bad in what's on screen that the schedule doesn't already cover?
@@ -1117,7 +1173,7 @@
     const n = normText(text);
     if (n.length < 8) return;
     for (const [key, so] of Object.entries(S.sources)) {
-      if (so.exact) continue;
+      if (so.exact || so.aligned) continue;          // lined up from heard words: that beats on-screen timing
       // which cue of this source is the one on screen? closest start to t (with its current offset), same text
       let best = null, bd = 1e9;
       for (const c of S.cues) {
@@ -1186,6 +1242,28 @@
     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   };
   if (!OFF('mo')) startObserver();
+  // some players (Disney+) draw captions inside a "shadow" part of the page that page watchers can't see: watch those too
+  const SHADOWS = new Set();
+  const watchShadow = (root) => {
+    if (!root || SHADOWS.has(root)) return;
+    SHADOWS.add(root);
+    try { mo.observe(root, { childList: true, subtree: true, characterData: true }); } catch (e) {}
+  };
+  try {
+    const orig = Element.prototype.attachShadow;
+    if (orig && !orig.__dfw) {
+      const wrapped = function (init) { const r = orig.call(this, init); try { watchShadow(r); } catch (e) {} return r; };
+      wrapped.__dfw = true;
+      Element.prototype.attachShadow = wrapped;
+    }
+  } catch (e) {}
+  // shadows made before we got here
+  setInterval(() => {
+    const v = mainVideo(); if (!v) return;
+    for (let p = v; p; p = p.parentNode || p.host) { if (p.shadowRoot) watchShadow(p.shadowRoot); if (p instanceof ShadowRoot) watchShadow(p); }
+    const pl = v.closest && v.closest('[class*=player],[id*=player]') || document.body;
+    if (pl) for (const el of pl.querySelectorAll('*')) if (el.shadowRoot) watchShadow(el.shadowRoot);
+  }, 2000);
   // the page title too
   if (!OFF('title')) setInterval(() => { if (CFG.censorPage && document.title && M.pre.test(document.title)) { const c = M.censor(document.title); if (c !== document.title) document.title = c; } }, 1000);
 
@@ -1908,6 +1986,7 @@
   }
   function liveResult(r) {
     const v = mainVideo(); if (!v || !r) return;
+    try { alignFromHeard((r.words || []).filter((w) => w.z > 1)); } catch (e) {}
     LIVE.stats.results++;
     const cw = r.captionWeight || 2.5;
     // phrases ("oh my G-d", "for C-'s sake", "what the h-ll") only show up when the heard words are read together
