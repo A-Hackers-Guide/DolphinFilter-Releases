@@ -106,7 +106,28 @@
     /** text -> [{cs, ce, word, cat}] character ranges of bad words */
     // YouTube auto-captions print a bleeped swear as "[ __ ]"; other services use "[bleep]" / "[censored]"
     const BLEEP_RE = /\[\s*_{2,}\s*\]|\[\s*(?:bleep(?:ed|s|ing)?|censored|expletive|beep|bleeps)\s*\]|\(\s*(?:bleep|beep)\s*\)/gi;
-    const find = (text) => {
+    // Worship content (sermons, Bible teaching): the Lord's name is said with reverence there, so only clearly
+    // profane uses ("oh my G-d", "for C-'s sake", the cursing compounds) are hidden. Turned on by what the captions say.
+    const rev = { on: false, marks: 0, lines: 0 };
+    const REV_RE = /\b(amen|hallelujah|scriptures?|bible|psalms?|gospel|pray(?:er|ers|ing)?|church|worship|holy spirit|heavenly father|in jesus'? name|word of god|sermon|pastor|preach\w*|salvation|savio(?:u)?r|disciples?|apostles?|righteousness|congregation|lord's supper|the cross)\b/gi;
+    const PROFANE_NEAR = /(oh,?\s+my|for\s+\w+'?s?\s+sake|swear\s+to|damn|dammit|hell|what\s+the|holy\s+(?:crap|cow|sh)|good\s+lord,|jesus,\s+(?:mary|man|dude))/i;
+    const noteReverence = (text) => {
+      rev.lines++;
+      const m = text.match(REV_RE); if (m) rev.marks += m.length;
+      if (!rev.on && rev.marks >= 4 && rev.marks * 40 >= rev.lines) rev.on = true;
+    };
+    // Bible words that are plain teaching in a sermon (Eden, stoning, "sexual immorality", hell as doctrine, Balaam's ass)
+    const BIBLE_WORD = /^(naked|nakedness|stoned|stoning|sexual|sexually|negro|negroes|hell|adultery|harlot|virgin)$/i;
+    const keepReverent = (text, hits) => !rev.on ? hits : hits.filter((h) => {
+      const near = text.slice(Math.max(0, h.cs - 14), Math.min(text.length, h.ce + 10));
+      const w = (h.word || '').toLowerCase();
+      if (h.cat === 'lord') return PROFANE_NEAR.test(near) || /damn|dammit/i.test(w);
+      if (BIBLE_WORD.test(w)) return /what the|the hell (?:out|up|is|are)|hell yeah|naked pictures|sexy/i.test(near);
+      if (w === 'ass' && /donkey|colt|ox|jaw|balaam|bone|rode|riding|saddle/i.test(text)) return false;
+      return true;
+    });
+    const find = (text) => keepReverent(text, findAll(text));
+    const findAll = (text) => {
       if (!text) return [];
       if (BLEEP_RE.test(text)) {
         BLEEP_RE.lastIndex = 0;
@@ -122,7 +143,7 @@
       // God's name as an exclamation at the start of a sentence ("God, I love this part." "Jesus!") — but not a prayer
       if (lordOn && /[a-z]/.test(text)) {     // all-capitals captions (sermons, news) are left to the phrase lists
         // at a line start, after . ! ?, or after a SPEAKER LABEL (then only "God", not shouted "GOD" in all-caps captions)
-        const VR = /(^\s*|[.!?♪]\s+|^\s*-\s*|^\s*[A-Z][A-Z.']{1,15}(?: [A-Z][A-Z.']{1,15})? (?=God|Jesus|Christ|Lord))(God|GOD|god|Jesus|JESUS|Christ|CHRIST|Lord|LORD|Hell|HELL)(\s*[,!?—–]|\s*$)(?!\s*(?:[Ww]e|[Yy]ou|[Tt]hank|[Oo]ur|I pray|[Hh]elp|[Ff]ather|[Bb]less|[Hh]ear|[Pp]lease|[Ll]et|[Mm]ay|[Gg]rant|[Ff]orgive|[Ll]ead|[Ii]n your|WE|YOU|THANK|OUR|HELP|FATHER|BLESS|HEAR|PLEASE|LET|MAY|GRANT|FORGIVE|LEAD)\b)/g;
+        const VR = /(^\s*|[.!?♪]\s+|^\s*-\s*|^\s*[A-Z][A-Z.']{1,15}(?: [A-Z][A-Z.']{1,15})? (?=God|Jesus|Christ|Lord))(God|GOD|god|Jesus|JESUS|Christ|CHRIST|Lord|LORD|Hell|HELL)(\s*[,!?—–]|\s*$)(?!\s*(?:[Ww]e|[Yy]ou(?!(?:'re| are| look) (?:so |really |very |just |such )?(?:hard|ugly|gross|disgusting|kidding|joking|crazy|insane|annoying|terrible|awful|horrible|stupid|dumb|like|an? ))|[Tt]hank|[Oo]ur|I pray|[Hh]elp|[Ff]ather|[Bb]less|[Hh]ear|[Pp]lease|[Ll]et|[Mm]ay|[Gg]rant|[Ff]orgive|[Ll]ead|[Ii]n your|WE|YOU|THANK|OUR|HELP|FATHER|BLESS|HEAR|PLEASE|LET|MAY|GRANT|FORGIVE|LEAD)\b)/g;
         let vm;
         while ((vm = VR.exec(text))) { const cs = vm.index + vm[1].length; vain.push({ cs, ce: cs + vm[2].length, word: vm[2].toLowerCase(), cat: /^hell$/i.test(vm[2]) ? 'mild' : 'lord', ti: -1 }); }
       }
@@ -168,19 +189,23 @@
     /** captions: a crude-joke line is replaced whole; otherwise just the words */
     /** "[crude: body joke] 🐬": what kind of thing was hidden, in clean words */
     const crudeLabel = (hits) => {
-      const w = ((hits.find((h) => lineCats.has(h.cat)) || {}).word || '').toLowerCase();
+      const lh = hits.find((h) => lineCats.has(h.cat)) || {};
+      if (lh.cat === 'suggestive') return '\u{1F42C} Click-click! [lovey-dovey talk swam away]';
+      const w = (lh.word || '').toLowerCase();
       const kind = /^(meth|hero|ecst|snort|mari|cocain|weed|stoned|shroom|high|drug|pot|crack|lsd|acid|joint|blunt|bong)/.test(w) ? 'drug talk'
         : /^(pen|vag|test|scrot|nut|ball|crot|groin|genit|pub|boob|breast|nip|butt|anus|anal|rect|pec|schl|wien|cock|dick|bum)/.test(w) ? 'body joke'
-        : /^(poo|pee|fart|toilet|turd|crap|piss)/.test(w) ? 'bathroom joke'
+        : /^(poo|pee|fart|toilet|turd|crap|piss|brown pants|shart)/.test(w) ? 'bathroom joke'
         : 'adult talk';
-      return '[crude: ' + kind + '] \u{1F42C}';
+      const say = { 'drug talk': 'Bloop! [drug talk swam away]', 'body joke': 'Squeak! [a rude body joke swam away]',
+        'bathroom joke': 'Pffft! [a potty joke swam away]', 'adult talk': 'Splash! [grown-up talk swam away]' }[kind];
+      return '\u{1F42C} ' + say;
     };
     const censorLine = (text) => {
       const hits = find(text);
       if (hits.some((h) => lineCats.has(h.cat))) return crudeLabel(hits);
       return censor(text);
     };
-    return { find, censor, censorLine, norm, pre, lineCats, crudeLabel };
+    return { find, censor, censorLine, norm, pre, lineCats, crudeLabel, noteReverence, rev };
   };
   let M = buildMatcher();
 
@@ -198,6 +223,7 @@
 
   // Captions for the deaf describe sounds: use them to see scenes coming (works even when the picture is locked)
   const SDH = {
+    scary: /\[[^\]]*\b(scream\w*|shriek\w*|screech\w*|gunshots?|gunfire|gun\s*fires?|explosions?|explodes|growl\w*|snarl\w*|roar\w*|ominous|eerie|creepy|suspenseful|sinister|horror|terrified|blood-?curdling|wail\w*|sobbing\s+hysterically|bones?\s+crack\w*|stab\w*|slash\w*|thud\w*|jump\s*scare|monster|demonic|chainsaw)\b[^\]]*\]/i,
     sexual: /\[[^\]]*\b(moan(?:s|ing)?|pant(?:s|ing)|sexual|orgasm\w*|sex|thrust\w*|bed\s*creak\w*|passionate(?:ly)?\s+kiss\w*|making\s+love|grunting\s+rhythmically|kissing\s+(?:loudly|passionately))\b[^\]]*\]|\([^)]*\b(moan(?:s|ing)?|panting|sexual|orgasm\w*)\b[^)]*\)/i,
     gore: /\[[^\]]*\b(bones?\s+(?:crunch|crack|snap)\w*|flesh\s+(?:tear|rip)\w*|squelch\w*|gor(?:e|y)|dismember\w*|decapitat\w*|entrails|intestines|gushing\s+blood|blood\s+(?:spurt|splatter|gush)\w*|skin\s+rip\w*)\b[^\]]*\]/i,
   };
@@ -264,6 +290,7 @@
     if (S.keys.has(k)) return;
     S.keys.add(k);
     c.norm = normText(c.text);
+    M.noteReverence(c.text);
     S.cues.push(c);
     const so = S.sources[c.src];
     so.cues++; so.maxEnd = Math.max(so.maxEnd, c.e);
@@ -301,7 +328,7 @@
       } else if (c.words && c.words.length) {    // word-timed captions: exact
         const w = c.words.find((x) => x.cs <= h.cs && h.cs < x.ce) || c.words[Math.max(0, Math.min(c.words.length - 1, h.ti || 0))];
         ws = w.t; we = w.e;
-      } else if (CFG.wholeLine || M.lineCats.has(h.cat)) {
+      } else if (CFG.wholeLine || M.lineCats.has(h.cat) || (CFG.grandma && /♪/.test(c.text))) {   // Grandma: iffy song lines go whole
         ws = c.s; we = c.e;
       } else if (c.learned && c.learned[h.cs]) {   // a word time this app heard before (saved timing map)
         ws = c.learned[h.cs][0]; we = c.learned[h.cs][1];
@@ -316,7 +343,7 @@
     if (S.heard && S.heard.length && hitsNow.length) { const o = offsetOf(c.src); snapToHeard(S.heard.filter((w) => w.e > c.s + o - 1 && w.s < c.e + o + 1)); }
     S.windows.sort((a, b) => a.s - b.s);
     // clean the text of native cues in place so the shown captions are clean too
-    if (c.vtt && CFG.cleanCaptions) { try { const cl = c.crudeRun ? '[crude: same joke] \u{1F42C}' : M.censorLine(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
+    if (c.vtt && CFG.cleanCaptions) { try { const cl = c.crudeRun ? '\u{1F42C} [still swimming past that joke]' : M.censorLine(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
   }
 
   /** word lists changed (e.g. a per-channel rule): rebuild the matcher and every scheduled dolphin */
@@ -1351,14 +1378,32 @@
       el.style.backgroundImage = 'url(' + pics[k] + ')';
     }
   }
-  function cover(on, rect) {
+  const COVER_SAY = {
+    scary: ['\u{1F42C} Swimming past a scary part… the dolphins have got you!', '\u{1F42C} Eee-eee! Nothing scary in these waters.', '\u{1F42C} Hold on, the pod is swimming you somewhere calmer.'],
+    sexual: ['\u{1F42C} The dolphins are swimming past a grown-up scene.', '\u{1F42C} Splash! This part stays under the sea.'],
+    gore: ['\u{1F42C} Swimming past something icky…', '\u{1F42C} Bloop! The dolphins are hiding that one.'],
+    other: ['\u{1F42C} The dolphins are covering this part.'],
+  };
+  let coverSay = null, coverKind = '';
+  function cover(on, rect, kind) {
     if (!coverEl) {
       coverEl = document.createElement('div');
       coverEl.className = '__dfw_cover';
+      coverSay = document.createElement('div');
+      Object.assign(coverSay.style, { position: 'absolute', left: '50%', bottom: '12%', transform: 'translateX(-50%)', maxWidth: '86%',
+        padding: '10px 18px', borderRadius: '22px', background: 'rgba(10,60,110,0.78)', color: '#fff', textAlign: 'center',
+        font: '600 clamp(14px, 2.2vw, 26px) -apple-system, system-ui, sans-serif', boxShadow: '0 4px 18px rgba(0,0,0,.35)', pointerEvents: 'none', zIndex: 2 });
+      coverEl.appendChild(coverSay);
       if (CFG.coverImage) coverEl.style.backgroundImage = 'url(' + CFG.coverImage + ')';
       (document.body || document.documentElement).appendChild(coverEl);
     }
-    if (on && !covering) pickCover(coverEl, true);
+    if (on && (!covering || (kind || 'other') !== coverKind)) {
+      if (!covering) pickCover(coverEl, true);
+      coverKind = kind || 'other';
+      const list = COVER_SAY[coverKind] || COVER_SAY.other;
+      coverSay.textContent = list[Math.floor(Math.random() * list.length)];
+      coverSay.style.display = CFG.coverMessage === false ? 'none' : 'block';
+    }
     if (!on && covering && coverVid) coverVid.pause();
     if (on && rect) {
       Object.assign(coverEl.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px', display: 'block' });
@@ -1530,7 +1575,7 @@
     }
     const wantCover = panic || (sc && scAction === 'cover');
     if (wantCover && wireless && sc && !panic) { seekTo(v, scEnd + 0.05); return; }   // covers can't reach a direct-AirPlay TV: skip instead
-    if (wantCover) cover(true, v.getBoundingClientRect()); else if (covering) cover(false);
+    if (wantCover) cover(true, v.getBoundingClientRect(), panic ? 'other' : (sc && sc.kind) || 'other'); else if (covering) cover(false);
 
     // words
     const wins = activeWindowsAt(t);
@@ -1785,8 +1830,18 @@
     const v = mainVideo(); if (!v || !r) return;
     LIVE.stats.results++;
     const cw = r.captionWeight || 2.5;
+    // phrases ("oh my G-d", "for C-'s sake", "what the h-ll") only show up when the heard words are read together
+    const ws = (r.words || []).slice().sort((a, b) => a.s - b.s);
+    let joined = '', at = [];
+    for (const w of ws) { at.push(joined.length); joined += w.w + ' '; }
+    const phraseHits = new Map();
+    for (const ph of M.find(joined)) {
+      let k = at.length - 1; while (k > 0 && at[k] > ph.cs) k--;
+      if (M.find(ws[k].w).length) continue;                    // a plain bad word: handled one by one below
+      phraseHits.set(ws[k], [ph]);
+    }
     // 1. confirm: the same word at the same moment, heard again by a later window
-    for (const w of r.words || []) {
+    for (const w of ws) {
       const n = normText(w.w); if (!n) continue;
       let h = LIVE.heard.find((x) => x.n === n && Math.abs(x.s - w.s) < 0.3);
       if (!h) { h = { n, w: w.w, s: w.s, e: w.e, z: w.z, count: 0, by: new Set() }; LIVE.heard.push(h); }
@@ -1794,9 +1849,9 @@
       h.s = (h.s * (h.count - 1) + w.s) / h.count; h.e = Math.max(h.e, w.e);
       const cap = captionAt(h.s);
       h.cap = !!(cap && cap.c.norm && cap.c.norm.includes(n));
-      h.score = sig(h.z + (h.cap ? cw : 0) + (h.count >= 2 ? 1 : 0));
+      h.score = sig(h.z + (h.cap ? cw : 0) + (h.count >= 3 ? (r.againWeight != null ? r.againWeight : 1) : 0));
       if (h.count === 2) LIVE.stats.confirmed++;
-      judgeWord(h, cap, v);
+      judgeWord(h, cap, v, phraseHits.get(w));
     }
     if (LIVE.heard.length > 600) LIVE.heard.splice(0, LIVE.heard.length - 600);
     // 2. sounds
@@ -1806,8 +1861,9 @@
       LIVE.lastSave = now(); post('learned', LIVE.learned); LIVE.learned = { words: [], scenes: [] };
     }
   }
-  function judgeWord(h, cap, v) {
-    const hits = M.find(h.w);
+  function judgeWord(h, cap, v, forced) {
+    if (forced) h.forced = forced;
+    const hits = h.forced || M.find(h.w);
     const bad = hits.length > 0 && !hits.every((x) => M.lineCats.has(x.cat));
     // anchor: a heard word that sits in the caption line pins where the rest of that line is being said
     if (cap && h.cap && h.score > 0.45) {
@@ -1816,7 +1872,7 @@
       for (let i = 0; i < toks.length; i++) { if (normText(toks[i]) === h.n && idx < 0) { idx = i; cs = pos; } pos += toks[i].length + 1; }
       if (idx >= 0) pinLine(c, cap.o, idx, h);
     }
-    if (!bad || h.score < 0.5 || h.done) return;
+    if (!bad || h.score < (CFG.grandma ? 0.3 : 0.5) || h.done) return;
     h.done = true;
     LIVE.learned.words.push({ s: +h.s.toFixed(2), e: +h.e.toFixed(2), w: hits[0].word, cat: hits[0].cat });
     // was it covered? (the window that played, from captions, a map or listening ahead)
@@ -1864,14 +1920,15 @@
     S.windows.sort((x, y) => x.s - y.s);
   }
   function judgeSound(sn, t, v) {
-    LIVE.snd.push({ t, score: sn.score, gore: sn.gore || 0 });
+    LIVE.snd.push({ t, score: sn.score, gore: sn.gore || 0, scary: sn.scary || 0 });
     if (LIVE.snd.length > 20) LIVE.snd.shift();
     if (!CFG.liveSounds) return;
     const recent = LIVE.snd.filter((x) => t - x.t < 1.6);
     const intimate = recent.length >= 2 && recent.every((x) => x.score > 0.6);
+    const scary = CFG.grandma && recent.length >= 1 && recent.some((x) => (x.scary || 0) > 0.5);
     const gore = (CFG.autoKinds || []).includes('gore') && recent.length >= 2 && recent.every((x) => x.gore > 0.75);
-    if (!intimate && !gore) return;
-    const kind = intimate ? 'sexual' : 'gore';
+    if (!intimate && !gore && !scary) return;
+    const kind = intimate ? 'sexual' : gore ? 'gore' : 'scary';
     src('live', 'live', true);
     const near = S.autoScenes.find((x) => x.src === 'live' && x.kind === kind && t - x.e < 3);
     if (near) near.e = Math.max(near.e, t + 3);
@@ -1931,7 +1988,7 @@
     eyesAhead(frames, sid, ok, tok) { if (tok !== TOKEN) return; aheadResult(frames, sid, ok); },
     previewChirp(sec, tok) { if (tok !== TOKEN) return; wake(); chirpStart(sec || 1); },
     // test hooks
-    _find: (t) => M.find(t), _censor: (t) => M.censor(t),
+    _find: (t) => M.find(t), _censor: (t) => M.censor(t), _note: (t) => M.noteReverence(t), _rev: () => M.rev.on,
   };
   window.addEventListener('message', (e) => {
     const d = e.data;
