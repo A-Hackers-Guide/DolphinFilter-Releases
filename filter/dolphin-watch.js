@@ -337,6 +337,11 @@
         ws = p.s; we = p.e;
       }
       const pad = CFG.pad;
+      if (CFG.neverMiss !== false && !LISTENERS.has(c.src)) {
+        // never miss: the whole caption line, a little before and after, whatever the word timing says
+        S.windows.push({ s: c.s - 0.4, e: c.e + 0.4, src: c.src, word: h.word, cat: h.cat, cue: c, said: c.text.slice(h.cs, h.ce), exact: 'line' });
+        continue;
+      }
       S.windows.push({ s: Math.max(c.s - 0.25, ws - pad), e: Math.min(c.e + 0.35, we + pad) + 0.0, src: c.src, word: h.word, cat: h.cat, cue: c, said: c.text.slice(h.cs, h.ce) });
     }
     if (CFG.dumpCues) post('cue', { s: +c.s.toFixed(2), e: +c.e.toFixed(2), src: c.src, dolphin: c.crudeRun ? 'joke-run' : [...new Set(hitsNow.map((h) => h.cat))].join(',') || '-', text: c.text });
@@ -718,6 +723,28 @@
   }
   // exact mode: keep listening even with captions, so each caption word lands on the moment it is really said
   const listenToo = () => CFG.exact !== false && CFG.ears;
+  /** never miss: a show that plays with nothing to read ahead (no captions, and not listened to ahead) stays silent */
+  const NOCAP = { since: 0, told: false, el: null };
+  function noCaptionsGuard(v, t) {
+    if (v.paused || t < 0.5) { NOCAP.since = 0; return false; }
+    const caps = Object.entries(S.sources).some(([k, so]) => !LISTENERS.has(k) && so.cues > 0 &&
+      !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()));
+    const earsAhead = EARS.heardTo - t > 0.8 && !EARS.drm;
+    const guard = !caps && !earsAhead && (v.duration > 90 || !isFinite(v.duration));   // short clips and previews: no
+    if (!guard) { if (NOCAP.el) NOCAP.el.style.display = 'none'; NOCAP.since = 0; return false; }
+    if (!NOCAP.since) NOCAP.since = now();
+    if (!NOCAP.told) { NOCAP.told = true; post('warn', { msg: 'No captions to read ahead, so the sound stays off. Turn on CC/subtitles in the player to hear it filtered.' }); }
+    if (!NOCAP.el) {
+      NOCAP.el = document.createElement('div');
+      NOCAP.el.textContent = '\u{1F42C} Sound is off: the dolphins need captions to keep this clean. Turn on CC / Subtitles in the player.';
+      Object.assign(NOCAP.el.style, { position: 'fixed', left: '50%', top: '18px', transform: 'translateX(-50%)', zIndex: 2147483647, padding: '10px 18px',
+        borderRadius: '20px', background: 'rgba(10,60,110,0.9)', color: '#fff', font: '600 15px -apple-system, system-ui, sans-serif', pointerEvents: 'none' });
+    }
+    const host = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+    if (NOCAP.el.parentElement !== host) host.appendChild(NOCAP.el);
+    NOCAP.el.style.display = 'block';
+    return true;
+  }
   function haveCaptions() { return Object.entries(S.sources).some(([k, so]) => so.kind !== 'ears' && so.cues > 0 && trusted(k)); }
   function earsFlush(sb) {
     const E = sb.__dfwEars;
@@ -1314,8 +1341,27 @@
     const so = S.sources[key];
     if (!so) return false;
     if (key.startsWith('yt:')) { const id = currentYouTubeId(); if (id && key !== 'yt:' + id) return false; }   // another video's captions
-    if (key.startsWith('pre:') && Object.entries(S.sources).some(([k, o]) => k !== key && o.exact && o.cues > 0 && !k.startsWith('pre:'))) return false;   // exact captions win
+    if (key.startsWith('pre:') && Object.entries(S.sources).some(([k, o]) => k !== key && o.exact && o.cues > 0 && !k.startsWith('pre:') && !LISTENERS.has(k))) return false;   // the player's exact captions win (our own listeners are not captions)
+    if (so.exact || so.calibrated || !hasTrustedOther(key)) return true;
+    // safety net: never let caption sources defer to each other until none is trusted; the biggest one counts
+    return !LISTENERS.has(key) && bestCaptionSource() === key && !Object.keys(S.sources).some((k) => k !== key && !LISTENERS.has(k) && trustedPlain(k));
+  };
+  const LISTENERS = new Set(['ears', 'live', 'map']);
+  const trustedPlain = (key) => {
+    const so = S.sources[key];
+    if (!so || so.cues <= 0) return false;
+    if (key.startsWith('yt:')) { const id = currentYouTubeId(); if (id && key !== 'yt:' + id) return false; }
+    if (key.startsWith('pre:') && Object.entries(S.sources).some(([k, o]) => k !== key && o.exact && o.cues > 0 && !k.startsWith('pre:') && !LISTENERS.has(k))) return false;
     return so.exact || so.calibrated || !hasTrustedOther(key);
+  };
+  const bestCaptionSource = () => {
+    let best = null, n = 0;
+    for (const [k, so] of Object.entries(S.sources)) {
+      if (LISTENERS.has(k) || so.cues <= n) continue;
+      if (k.startsWith('yt:')) { const id = currentYouTubeId(); if (id && k !== 'yt:' + id) continue; }
+      best = k; n = so.cues;
+    }
+    return best;
   };
   const hasTrustedOther = (key) => Object.entries(S.sources).some(([k, s]) => k !== key && k !== 'ears' && k !== 'live' && k !== 'map' && (s.exact || s.calibrated) &&
     !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()));
@@ -1578,9 +1624,25 @@
     if (wantCover) cover(true, v.getBoundingClientRect(), panic ? 'other' : (sc && sc.kind) || 'other'); else if (covering) cover(false);
 
     // words
+    if (!v.paused && now() - (S.lastDiag || 0) > 10) {           // a status line for the diagnostics file (no words, no text)
+      S.lastDiag = now();
+      const next = S.windows.find((w) => w.s + offsetOf(w.src) > t);
+      post('diag', { t: +t.toFixed(1), muting, windows: S.windows.length, next: next ? +(next.s + offsetOf(next.src) - t).toFixed(1) : null,
+        sources: Object.entries(S.sources).map(([k, so]) => (LISTENERS.has(k) ? k : k.slice(0, 4) + '…' + k.slice(-12)) + ':' + so.cues + (so.exact ? 'x' : '') + (so.calibrated ? 'c' : '') + (trusted(k) ? 'T' : '') + '@' + so.offset.toFixed(1)).join(' ') });
+    }
     const wins = activeWindowsAt(t);
+    if (CFG.neverMiss !== false && !wins.length) {             // never miss: every caption source counts, trusted or not
+      for (const w of S.windows) {
+        if (w.s - 2 > t + 30) break;
+        if (LISTENERS.has(w.src)) continue;
+        if (w.src.startsWith('yt:')) { const id = currentYouTubeId(); if (id && w.src !== 'yt:' + id) continue; }
+        const o = offsetOf(w.src);
+        if (w.s + o - 0.04 <= t && t < w.e + o) { wins.push(w); break; }
+      }
+    }
     const fb = t >= fallbackFrom && t < fallbackUntil && fallbackUntil > 0;
-    const wantMute = panic || (sc && sc.action === 'mute') || wantCover || wins.length > 0 || fb;
+    const noSafety = CFG.neverMiss !== false && CFG.enabled && noCaptionsGuard(v, t);
+    const wantMute = panic || (sc && sc.action === 'mute') || wantCover || wins.length > 0 || fb || noSafety;
     if (wantMute) {
       const w = wins[0];
       const until = w ? (w.e + offsetOf(w.src) - t) : fb ? fallbackUntil - t : 1.0;

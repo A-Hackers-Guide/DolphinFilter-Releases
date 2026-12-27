@@ -1,13 +1,13 @@
 {
-  "version": "1.4.1",
-  "build": 50,
-  "notes": "1.4.1: New Grandma level, the strictest yet: crude and suggestive lines, iffy song lyrics and scary moments are hidden, with friendly dolphin messages. The live listening checker is now trained on hundreds of real and harsh-sounding clips. Sermons no longer get reverent words hidden. Caption labels now say what swam away.",
+  "version": "1.4.2",
+  "build": 51,
+  "notes": "1.4.2: Never miss. Any caption line with a bad word is now muted whole, from every caption source. If a show has no captions to read ahead, the sound stays off until you turn captions on. Fixes swears getting through on Disney+.",
   "date": "2026-12-27",
-  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.1-50/DolphinFilter-mac.zip",
-  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.1-50/DolphinFilter.ipa",
+  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.2-51/DolphinFilter-mac.zip",
+  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.2-51/DolphinFilter.ipa",
   "page": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest",
   "filter": {
-    "build": 50,
+    "build": 51,
     "js": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/dolphin-watch.js",
     "config": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/filter-config.json"
   }

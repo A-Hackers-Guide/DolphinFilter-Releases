@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.4.1",
-          "buildVersion": "50",
+          "version": "1.4.2",
+          "buildVersion": "51",
           "date": "2026-12-27",
-          "localizedDescription": "1.4.1: New Grandma level, the strictest yet: crude and suggestive lines, iffy song lyrics and scary moments are hidden, with friendly dolphin messages. The live listening checker is now trained on hundreds of real and harsh-sounding clips. Sermons no longer get reverent words hidden. Caption labels now say what swam away.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.1-50/DolphinFilter.ipa",
-          "size": 1635493,
+          "localizedDescription": "1.4.2: Never miss. Any caption line with a bad word is now muted whole, from every caption source. If a show has no captions to read ahead, the sound stays off until you turn captions on. Fixes swears getting through on Disney+.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.2-51/DolphinFilter.ipa",
+          "size": 1636691,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.4.1",
+      "version": "1.4.2",
       "versionDate": "2026-12-27",
-      "versionDescription": "1.4.1: New Grandma level, the strictest yet: crude and suggestive lines, iffy song lyrics and scary moments are hidden, with friendly dolphin messages. The live listening checker is now trained on hundreds of real and harsh-sounding clips. Sermons no longer get reverent words hidden. Caption labels now say what swam away.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.1-50/DolphinFilter.ipa",
-      "size": 1635493,
+      "versionDescription": "1.4.2: Never miss. Any caption line with a bad word is now muted whole, from every caption source. If a show has no captions to read ahead, the sound stays off until you turn captions on. Fixes swears getting through on Disney+.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.2-51/DolphinFilter.ipa",
+      "size": 1636691,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
