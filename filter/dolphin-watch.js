@@ -339,7 +339,11 @@
       const pad = CFG.pad;
       if (CFG.neverMiss !== false && !LISTENERS.has(c.src)) {
         // never miss: the whole caption line, a little before and after, whatever the word timing says
-        S.windows.push({ s: c.s - 0.4, e: c.e + 0.4, src: c.src, word: h.word, cat: h.cat, cue: c, said: c.text.slice(h.cs, h.ce), exact: 'line' });
+        // the word with a margin that grows with the line (a long line places a word less surely); while the
+        // source isn't lined up with the sound yet, the whole line counts instead (see winSpan)
+        const m = Math.min(1.4, 0.55 + 0.08 * (c.e - c.s));   // + half a second: lining up is good to about that
+        S.windows.push({ s: Math.max(c.s - 0.4, ws - m), e: Math.min(c.e + 0.4, we + m), ls: c.s - 0.4, le: c.e + 0.4,
+          src: c.src, word: h.word, cat: h.cat, cue: c, said: c.text.slice(h.cs, h.ce) });
         continue;
       }
       S.windows.push({ s: Math.max(c.s - 0.25, ws - pad), e: Math.min(c.e + 0.35, we + pad) + 0.0, src: c.src, word: h.word, cat: h.cat, cue: c, said: c.text.slice(h.cs, h.ce) });
@@ -1461,12 +1465,18 @@
   };
   const hasTrustedOther = (key) => Object.entries(S.sources).some(([k, s]) => k !== key && k !== 'ears' && k !== 'live' && k !== 'map' && (s.exact || s.calibrated) &&
     !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()));
+  /** a window's span: the word (lined-up sources, or snapped to the heard word), else its whole caption line */
+  const winSpan = (w) => {
+    if (w.ls == null || w.exact) return [w.s, w.e];
+    const so = S.sources[w.src];
+    return so && (so.aligned || so.calibrated || so.exact) ? [w.s, w.e] : [Math.min(w.s, w.ls), Math.max(w.e, w.le)];
+  };
   function activeWindowsAt(t, look = 0) {
     const out = [];
     for (const w of S.windows) {
       if (!trusted(w.src)) continue;
-      const o = offsetOf(w.src);
-      if (w.s + o - 0.04 <= t + look && t < w.e + o) out.push(w);
+      const o = offsetOf(w.src), [ws, we] = winSpan(w);
+      if (ws + o - 0.04 <= t + look && t < we + o) out.push(w);
       if (w.s + o > t + look + 30) break;
     }
     return out;
@@ -1480,9 +1490,58 @@
   let held = false, holdStart = 0, holdDone = new WeakSet(), coverEl = null, covering = false;
   let lastStatePost = 0, lastT = 0, wireless = false, lastSig = '';
 
+  // ---- voice cut (unlocked videos only): during a dolphin only the voice goes; music, effects and rumble stay.
+  // Speech lives in 250–4500 Hz and mostly in the middle of the stereo mix, so the background kept is: everything
+  // under 250 Hz, plus the sides of the stereo mix above 4500 Hz. Locked (DRM) sound can't be touched, so it is muted.
+  const CUT = { ctx: null, g: new WeakMap(), failed: new WeakSet() };
+  function cutFor(m) {
+    if (CFG.voiceCut === false || !m || m.tagName !== 'VIDEO') return null;
+    if (CUT.g.has(m)) return CUT.g.get(m);
+    if (CUT.failed.has(m) || m.mediaKeys || EARS.drm) return null;
+    const src = m.currentSrc || m.src || '';
+    let same = src.startsWith('blob:');
+    try { same = same || new URL(src, location.href).origin === location.origin; } catch (e) {}
+    if (!same) return null;                       // other sites' sound would come out silent: never route it
+    try {
+      if (!CUT.ctx) { CUT.ctx = new (window.AudioContext || window.webkitAudioContext)(); CUT.ctx.resume().catch(() => {}); }
+      if (CUT.ctx.state !== 'running') { CUT.ctx.resume().catch(() => {}); return null; }   // only once sound can flow
+      const c = CUT.ctx, a = c.createMediaElementSource(m);
+      const dry = c.createGain(), bg = c.createGain(); bg.gain.value = 0;
+      a.connect(dry).connect(c.destination);
+      const low = c.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 250; low.Q.value = 0.7;
+      const low2 = c.createBiquadFilter(); low2.type = 'lowpass'; low2.frequency.value = 250; low2.Q.value = 0.7;
+      a.connect(low).connect(low2).connect(bg);
+      const sp = c.createChannelSplitter(2), l = c.createGain(), r = c.createGain(); r.gain.value = -1;
+      const side = c.createGain(); side.gain.value = 0.7;
+      a.connect(sp); sp.connect(l, 0); sp.connect(r, 1); l.connect(side); r.connect(side);
+      const hi = c.createBiquadFilter(); hi.type = 'highpass'; hi.frequency.value = 4500; hi.Q.value = 0.7;
+      const hi2 = c.createBiquadFilter(); hi2.type = 'highpass'; hi2.frequency.value = 4500; hi2.Q.value = 0.7;
+      side.connect(hi).connect(hi2).connect(bg);
+      bg.connect(c.destination);
+      const g = { dry, bg };
+      CUT.g.set(m, g);
+      return g;
+    } catch (e) { CUT.failed.add(m); return null; }
+  }
+  function cutSet(g, on) {
+    const t = CUT.ctx.currentTime;
+    g.dry.gain.cancelScheduledValues(t); g.bg.gain.cancelScheduledValues(t);
+    g.dry.gain.setTargetAtTime(on ? 0 : 1, t, 0.004); g.bg.gain.setTargetAtTime(on ? 1 : 0, t, 0.01);
+  }
+  // build the cut ahead of time, while nothing is being dolphined
+  setInterval(() => { const v = mainVideo(); if (v && !v.paused && !muting) cutFor(v); }, 1000);
+  const isCut = (m) => CUT.g.has(m);
+
   function setMute(on, why, until) {
     if (on === muting && why === muteReason) return;
     for (const m of media()) {
+      const g = CUT.g.get(m);
+      if (g && why !== 'other') {                 // voice cut instead of a mute
+        cutSet(g, on);
+        if (m.muted && prevMuted.has(m) && !on) { const p = prevMuted.get(m); m.muted = p.muted; prevMuted.delete(m); }
+        continue;
+      }
+      if (g && !on) cutSet(g, false);
       if (on) {
         if (!prevMuted.has(m)) prevMuted.set(m, { muted: m.muted, vol: m.volume });
         m.muted = true;
@@ -1732,8 +1791,8 @@
         if (w.s - 2 > t + 30) break;
         if (LISTENERS.has(w.src)) continue;
         if (w.src.startsWith('yt:')) { const id = currentYouTubeId(); if (id && w.src !== 'yt:' + id) continue; }
-        const o = offsetOf(w.src);
-        if (w.s + o - 0.04 <= t && t < w.e + o) { wins.push(w); break; }
+        const o = offsetOf(w.src), [ws, we] = winSpan(w);
+        if (ws + o - 0.04 <= t && t < we + o) { wins.push(w); break; }
       }
     }
     const fb = t >= fallbackFrom && t < fallbackUntil && fallbackUntil > 0;
@@ -1750,7 +1809,7 @@
       if (v.paused) chirpStop();
       else if (muting && !chirpNodes.length && w && until > 0.1) chirpStart(until);
       // some players fight back: keep it muted
-      for (const m of media()) if (!m.muted) m.muted = true;
+      for (const m of media()) if (!m.muted && !(isCut(m) && w)) m.muted = true;
     } else if (muting) setMute(false, '');
     if (fallbackUntil > 0 && t > fallbackUntil + 1) { fallbackUntil = -1; fallbackFrom = -1; }
 
@@ -2031,7 +2090,7 @@
       for (let i = 0; i < toks.length; i++) { if (normText(toks[i]) === h.n && idx < 0) { idx = i; cs = pos; } pos += toks[i].length + 1; }
       if (idx >= 0) pinLine(c, cap.o, idx, h);
     }
-    if (!bad || h.score < (CFG.neverMiss !== false ? 0 : CFG.grandma ? 0.3 : 0.5) || h.done) return;   // never miss: anything any engine heard
+    if (!bad || h.score < (CFG.grandma ? 0.2 : 0.35) || h.done) return;   // middle ground: a little confidence before acting
     h.done = true;
     LIVE.learned.words.push({ s: +h.s.toFixed(2), e: +h.e.toFixed(2), w: hits[0].word, cat: hits[0].cat });
     // was it covered? (the window that played, from captions, a map or listening ahead)
@@ -2147,7 +2206,7 @@
     eyesAhead(frames, sid, ok, tok) { if (tok !== TOKEN) return; aheadResult(frames, sid, ok); },
     previewChirp(sec, tok) { if (tok !== TOKEN) return; wake(); chirpStart(sec || 1); },
     // test hooks
-    _find: (t) => M.find(t), _censor: (t) => M.censor(t), _note: (t) => M.noteReverence(t), _rev: () => M.rev.on,
+    _find: (t) => M.find(t), _censor: (t) => M.censor(t), _note: (t) => M.noteReverence(t), _rev: () => M.rev.on, _cut: () => { const v = mainVideo(); const g = v && CUT.g.get(v); return g ? { dry: +g.dry.gain.value.toFixed(2), bg: +g.bg.gain.value.toFixed(2), state: CUT.ctx.state } : { none: true, state: CUT.ctx && CUT.ctx.state }; },
   };
   window.addEventListener('message', (e) => {
     const d = e.data;

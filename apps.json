@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.4.4",
-          "buildVersion": "53",
+          "version": "1.4.5",
+          "buildVersion": "54",
           "date": "2026-12-27",
-          "localizedDescription": "1.4.4: Fixes dolphins landing at the wrong time on Disney+ (captions are now lined up with what is actually heard), and cleans the swear words out of Disney+'s on-screen captions.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.4-53/DolphinFilter.ipa",
-          "size": 1638582,
+          "localizedDescription": "1.4.5: Takes out much less. Only the bad word gets a dolphin once the captions are lined up, and on YouTube and other unlocked videos the music and background keep playing while only the voice is cut.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.5-54/DolphinFilter.ipa",
+          "size": 1639949,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.4.4",
+      "version": "1.4.5",
       "versionDate": "2026-12-27",
-      "versionDescription": "1.4.4: Fixes dolphins landing at the wrong time on Disney+ (captions are now lined up with what is actually heard), and cleans the swear words out of Disney+'s on-screen captions.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.4-53/DolphinFilter.ipa",
-      "size": 1638582,
+      "versionDescription": "1.4.5: Takes out much less. Only the bad word gets a dolphin once the captions are lined up, and on YouTube and other unlocked videos the music and background keep playing while only the voice is cut.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.5-54/DolphinFilter.ipa",
+      "size": 1639949,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
