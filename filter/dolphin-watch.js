@@ -205,6 +205,47 @@
     }
   }
 
+  // ------------------------------------------------------------------ word placement inside a caption line
+  // Speech time follows syllables, not letters ("through" is one beat, "idea" three). Pauses sit at commas and
+  // sentence ends. Captions usually appear a little before the speech and stay up after it, so trim those first.
+  function syllables(w) {
+    w = w.toLowerCase().replace(/[^a-z]/g, '');
+    if (!w) return /\d/.test(w) ? 2 : 0;
+    if (w.length <= 3) return 1;
+    w = w.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, '');
+    const m = w.match(/[aeiouy]{1,2}/g);
+    return Math.max(1, m ? m.length : 1);
+  }
+  function placeWord(c, h) {
+    const text = c.text, re = /\S+/g, toks = [];
+    let m;
+    while ((m = re.exec(text))) {
+      const raw = m[0], sy = /\d/.test(raw) ? raw.replace(/\D/g, '').length * 1.5 : syllables(raw);
+      const pause = /[.!?…]["')\]]*$/.test(raw) ? 1.6 : /[,;:—–-]["')\]]*$/.test(raw) ? 0.8 : 0;
+      const noise = /^[\[(♪]/.test(raw) || /^[A-Z]{2,}:?$/.test(raw) && raw.length > 2 && text.toUpperCase() !== text;   // [SOUND], SPEAKER labels
+      toks.push({ cs: m.index, ce: m.index + raw.length, sy: noise ? 0 : Math.max(0.6, sy) + 0.5, pause: noise ? 0 : pause });
+    }
+    const lead = Math.min(0.25, (c.e - c.s) * 0.06), tail = Math.min(0.5, (c.e - c.s) * 0.12);
+    const s0 = c.s + lead, d = Math.max(0.3, c.e - tail - s0);
+    let tot = 0; for (let i = 0; i < toks.length; i++) tot += toks[i].sy + (i < toks.length - 1 ? toks[i].pause : 0);
+    tot = Math.max(1, tot);
+    let acc = 0, a = 0, b = 0, got = false;
+    for (let i = 0; i < toks.length; i++) {
+      const tk = toks[i];
+      if (!got && tk.ce > h.cs) { a = acc; got = true; }
+      acc += tk.sy;
+      if (got && tk.ce >= h.ce) { b = acc; break; }
+      if (i < toks.length - 1) acc += tk.pause;
+    }
+    if (!got) { a = 0; b = tot; }
+    if (b <= a) b = Math.min(tot, a + 1);
+    const per = d / tot;
+    // uncertainty grows with distance from the nearest edge of the line (people speed up and slow down)
+    const fromEdge = Math.min(a, tot - b) * per;
+    const slack = Math.min(0.35, 0.1 + 0.07 * fromEdge + 0.02 * d);
+    return { s: s0 + a * per - slack, e: s0 + b * per + slack };
+  }
+
   function addCue(c) {
     c.text = String(c.text || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
       .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
@@ -227,18 +268,18 @@
       const ch = S.crudeChain && S.crudeChain[c.src];
       S.crudeChain = S.crudeChain || {};
       if (crude) {
-        S.crudeChain[c.src] = { start: ch && c.s - ch.end < 2.5 && c.s >= ch.end - 0.5 ? ch.start : c.s, end: c.e };
+        S.crudeChain[c.src] = { start: ch && c.s - ch.end < 1.2 && c.s >= ch.end - 0.5 ? ch.start : c.s, end: c.e, n: 0 };
         // the setup right before the punchline ("I'm the Messiah. I... am...") is part of the joke too
         let nextS = c.s;
         const prev = S.cues.filter((x) => x.src === c.src && x !== c && x.e <= c.s + 0.3 && x.s >= c.s - 8).sort((a, b) => b.s - a.s);
-        for (const p of prev.slice(0, 3)) {
-          if (nextS - p.e > 1.5 || p.setupHidden) break;
+        for (const p of prev.slice(0, 1)) {          // only the line right before, and only if it runs straight into it
+          if (nextS - p.e > 0.6 || p.setupHidden || (p.e - p.s) > 3.5) break;
           p.setupHidden = true; nextS = p.s;
           S.windows.push({ s: p.s - 0.1, e: p.e + 0.1, src: p.src, word: '(joke)', cat: [...M.lineCats][0], cue: p });
           if (CFG.dumpCues) post('cue', { s: +p.s.toFixed(2), e: +p.e.toFixed(2), src: p.src, dolphin: 'joke-setup', text: p.text });
         }
       }
-      else if (ch && c.s >= ch.end - 0.5 && c.s - ch.end < 2.5 && c.e - ch.start < 20) {
+      else if (ch && c.s >= ch.end - 0.5 && c.s - ch.end < 1.2 && c.e - ch.start < 9 && (ch.n = (ch.n || 0) + 1) <= 2) {   // at most 2 follow-up lines
         hitsNow = [{ cs: 0, ce: c.text.length, word: '(joke)', cat: [...M.lineCats][0], ti: 0 }];
         ch.end = c.e;
         c.crudeRun = true;
@@ -253,16 +294,17 @@
         ws = w.t; we = w.e;
       } else if (CFG.wholeLine || M.lineCats.has(h.cat)) {
         ws = c.s; we = c.e;
-      } else {                                     // spread the line over its time, by characters
-        const L = Math.max(1, c.text.length), d = c.e - c.s;
-        ws = c.s + d * (h.cs / L); we = c.s + d * (h.ce / L);
-        const slack = Math.min(0.6, 0.08 * d + 0.15); // uneven speech inside a line
-        ws -= slack; we += slack;
+      } else if (c.learned && c.learned[h.cs]) {   // a word time this app heard before (saved timing map)
+        ws = c.learned[h.cs][0]; we = c.learned[h.cs][1];
+      } else {                                     // place the word by syllables and the speaker's pace
+        const p = placeWord(c, h);
+        ws = p.s; we = p.e;
       }
       const pad = CFG.pad;
-      S.windows.push({ s: Math.max(c.s - 0.25, ws - pad), e: Math.min(c.e + 0.35, we + pad) + 0.0, src: c.src, word: h.word, cat: h.cat, cue: c });
+      S.windows.push({ s: Math.max(c.s - 0.25, ws - pad), e: Math.min(c.e + 0.35, we + pad) + 0.0, src: c.src, word: h.word, cat: h.cat, cue: c, said: c.text.slice(h.cs, h.ce) });
     }
     if (CFG.dumpCues) post('cue', { s: +c.s.toFixed(2), e: +c.e.toFixed(2), src: c.src, dolphin: c.crudeRun ? 'joke-run' : [...new Set(hitsNow.map((h) => h.cat))].join(',') || '-', text: c.text });
+    if (S.heard && S.heard.length && hitsNow.length) { const o = offsetOf(c.src); snapToHeard(S.heard.filter((w) => w.e > c.s + o - 1 && w.s < c.e + o + 1)); }
     S.windows.sort((a, b) => a.s - b.s);
     // clean the text of native cues in place so the shown captions are clean too
     if (c.vtt && CFG.cleanCaptions) { try { const cl = c.crudeRun ? '\u{1F42C}' : M.censorLine(c.vtt.text); if (cl !== c.vtt.text) c.vtt.text = cl; } catch (e) {} }
@@ -638,6 +680,8 @@
     if (!E.lastSend) E.lastSend = now_;
     if (!E.muxed || E.pendBytes > 40000 || now_ - E.lastSend > 3) earsFlush(sb);   // audio-only pieces are small: send right away
   }
+  // exact mode: keep listening even with captions, so each caption word lands on the moment it is really said
+  const listenToo = () => CFG.exact !== false && CFG.ears;
   function haveCaptions() { return Object.entries(S.sources).some(([k, so]) => so.kind !== 'ears' && so.cues > 0 && trusted(k)); }
   function earsFlush(sb) {
     const E = sb.__dfwEars;
@@ -645,7 +689,7 @@
     const tot = new Uint8Array(E.pendBytes); let o = 0;
     for (const p of E.pend) { tot.set(p, o); o += p.length; }
     E.pend = []; E.pendBytes = 0; E.lastSend = now();
-    if (haveCaptions()) { E.firstSent = false; return; }   // captions already cover it: no need to listen
+    if (haveCaptions() && !listenToo()) { E.firstSent = false; return; }   // captions already cover it: no need to listen
     const msg = { sid: E.sid, seg: b64(tot), tso: sb.timestampOffset || 0 };
     if (!E.firstSent && E.init) { msg.init = b64(E.init); E.firstSent = true; }
     if (earsWait) msg.flush = true;
@@ -725,7 +769,7 @@
     if (!/^https?:/.test(src) || !/\.m3u8|mpegurl|\/hls\//i.test(src)) return;     // MSE (blob:) players are handled by the SourceBuffer hook
     if (src !== HLS.src) { HLS.busy = true; await hlsLoad(src); HLS.busy = false; return; }
     if (HLS.state !== 'ready') return;
-    if (haveCaptions()) return;   // captions already cover it
+    if (haveCaptions() && !listenToo()) return;   // captions already cover it
     if (HLS.live && now() - (HLS.lastReload || 0) > 3) {          // live playlists grow: re-read every few seconds
       HLS.lastReload = now(); HLS.busy = true;
       try { hlsLiveMerge(await getText(HLS.media)); } catch (e) {}
@@ -758,7 +802,7 @@
     if (!/^https?:/.test(src) || /\.mpd/i.test(src) || EARS.drm) return;
     // streams are read by the page itself (hlsTick); only if the page isn't allowed to, the engine reads them
     if (/\.m3u8|mpegurl|\/hls\//i.test(src) && !(HLS.src === src && HLS.state === 'blocked' && isFinite(v.duration))) return;
-    if (haveCaptions()) return;
+    if (haveCaptions() && !listenToo()) return;
     const t = v.currentTime;
     if (src !== PROG.src || t > PROG.next + 1 || t < PROG.start - 1) {           // new video or a jump: start from here
       PROG.src = src; PROG.start = PROG.next = Math.max(0, t - 0.5); PROG.sid = 'p' + Math.random().toString(36).slice(2, 8);
@@ -776,9 +820,43 @@
 
   // send what's waiting when playback is held (no new data arrives to trigger a send)
   setInterval(() => { for (const sb of EARS.sbs) { const E = sb.__dfwEars; if (E && E.pend.length && now() - (E.lastSend || 0) > 1) earsFlush(sb); } }, 500);
+  /** captions say WHICH word, listening says exactly WHEN: move each caption window onto the heard word */
+  function snapToHeard(words) {
+    const heard = words.map((w) => ({ s: w.s, e: w.e, w: w.w, hit: M.find(String(w.w)) }));
+    for (const win of S.windows) {
+      if (win.exact || win.src === 'ears' || !win.cue || win.word === '(joke)' || M.lineCats.has(win.cat)) continue;
+      const o = offsetOf(win.src), c = win.cue, cs = c.s + o, ce = c.e + o;
+      if (heard.length && (heard[heard.length - 1].e < cs - 0.5 || heard[0].s > ce + 0.5)) continue;
+      let best = null, bd = 1e9;
+      const mid = (win.s + win.e) / 2 + o;
+      for (const hw of heard) {
+        if (hw.e < cs - 0.6 || hw.s > ce + 0.6) continue;
+        const a = normText(hw.w), b = normText(win.said || win.word);
+        const same = hw.hit.some((x) => x.cat === win.cat) || (a.length > 1 && (a === b || b.startsWith(a) || a.startsWith(b)));
+        if (!same) continue;
+        const dd = Math.abs((hw.s + hw.e) / 2 - mid);
+        if (dd < bd) { bd = dd; best = hw; }
+      }
+      if (!best || best.used) continue;
+      best.used = true;
+      // the word may have been heard in pieces ("god" + "damn"): take the following pieces while they spell it out
+      let end = best.e, got = normText(best.w);
+      const want = normText(win.said || win.word);
+      for (let i = heard.indexOf(best) + 1; i < heard.length && got.length < want.length; i++) {
+        const nx = heard[i], g2 = got + normText(nx.w);
+        if (nx.s - end > 0.25 || !want.startsWith(g2.slice(0, want.length))) break;
+        got = g2; end = nx.e; nx.used = true;
+      }
+      best = { ...best, e: end };
+      win.s = best.s - o - (CFG.exactPad ?? 0.08); win.e = best.e - o + (CFG.exactPad ?? 0.08); win.exact = 'heard';
+      if (S.learnedNew) S.learnedNew.push({ s: +(best.s).toFixed(2), e: +(best.e).toFixed(2), w: win.word, c: c.text.slice(0, 40) });
+    }
+    S.windows.sort((a, b) => a.s - b.s);
+  }
   function earsResult(words, heardTo) {
     if (heardTo != null && isFinite(heardTo)) EARS.heardTo = Math.max(EARS.heardTo, heardTo);
     if (!words || !words.length) return;
+    if (haveCaptions()) { S.heard = (S.heard || []).concat(words).slice(-4000); snapToHeard(words); EARS.words += words.length; return; }
     src('ears', 'ears', true);
     // group into lines of ~10 words so phrase rules ("oh my god") still match
     for (let i = 0; i < words.length; i += 10) {
@@ -1180,7 +1258,7 @@
     if (key.startsWith('pre:') && Object.entries(S.sources).some(([k, o]) => k !== key && o.exact && o.cues > 0 && !k.startsWith('pre:'))) return false;   // exact captions win
     return so.exact || so.calibrated || !hasTrustedOther(key);
   };
-  const hasTrustedOther = (key) => Object.entries(S.sources).some(([k, s]) => k !== key && (s.exact || s.calibrated) &&
+  const hasTrustedOther = (key) => Object.entries(S.sources).some(([k, s]) => k !== key && k !== 'ears' && (s.exact || s.calibrated) &&
     !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()));
   function activeWindowsAt(t, look = 0) {
     const out = [];

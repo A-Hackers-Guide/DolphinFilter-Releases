@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.3.0",
-          "buildVersion": "46",
+          "version": "1.3.1",
+          "buildVersion": "47",
           "date": "2026-12-26",
-          "localizedDescription": "Hide crude jokes (Settings): dirty jokes and drug talk become dolphins, the story still plays. Faith-friendly: sermons and reverent use of God's name are no longer dolphined. Reads further ahead and waits if needed, even while paused. Full screen on iPhone.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.0-46/DolphinFilter.ipa",
-          "size": 1579970,
+          "localizedDescription": "Tighter dolphins: only the bad word is covered, not the words around it (exact on YouTube). Hide crude jokes no longer mutes whole long parts.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.1-47/DolphinFilter.ipa",
+          "size": 1581683,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.3.0",
+      "version": "1.3.1",
       "versionDate": "2026-12-26",
-      "versionDescription": "Hide crude jokes (Settings): dirty jokes and drug talk become dolphins, the story still plays. Faith-friendly: sermons and reverent use of God's name are no longer dolphined. Reads further ahead and waits if needed, even while paused. Full screen on iPhone.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.0-46/DolphinFilter.ipa",
-      "size": 1579970,
+      "versionDescription": "Tighter dolphins: only the bad word is covered, not the words around it (exact on YouTube). Hide crude jokes no longer mutes whole long parts.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.3.1-47/DolphinFilter.ipa",
+      "size": 1581683,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
