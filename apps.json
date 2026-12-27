@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.4.2",
-          "buildVersion": "51",
+          "version": "1.4.3",
+          "buildVersion": "52",
           "date": "2026-12-27",
-          "localizedDescription": "1.4.2: Never miss. Any caption line with a bad word is now muted whole, from every caption source. If a show has no captions to read ahead, the sound stays off until you turn captions on. Fixes swears getting through on Disney+.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.2-51/DolphinFilter.ipa",
-          "size": 1636691,
+          "localizedDescription": "1.4.3: Every listener now works at once: captions, listening ahead, live listening and on-screen captions. If any one of them catches a bad word, it gets a dolphin.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.3-52/DolphinFilter.ipa",
+          "size": 1637017,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.4.2",
+      "version": "1.4.3",
       "versionDate": "2026-12-27",
-      "versionDescription": "1.4.2: Never miss. Any caption line with a bad word is now muted whole, from every caption source. If a show has no captions to read ahead, the sound stays off until you turn captions on. Fixes swears getting through on Disney+.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.2-51/DolphinFilter.ipa",
-      "size": 1636691,
+      "versionDescription": "1.4.3: Every listener now works at once: captions, listening ahead, live listening and on-screen captions. If any one of them catches a bad word, it gets a dolphin.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.4.3-52/DolphinFilter.ipa",
+      "size": 1637017,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}

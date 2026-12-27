@@ -114,7 +114,7 @@
     const noteReverence = (text) => {
       rev.lines++;
       const m = text.match(REV_RE); if (m) rev.marks += m.length;
-      if (!rev.on && rev.marks >= 4 && rev.marks * 40 >= rev.lines) rev.on = true;
+      if (CFG.reverent === true && !rev.on && rev.marks >= 4 && rev.marks * 40 >= rev.lines) rev.on = true;   // off for now: everything is filtered the same
     };
     // Bible words that are plain teaching in a sermon (Eden, stoning, "sexual immorality", hell as doctrine, Balaam's ass)
     const BIBLE_WORD = /^(naked|nakedness|stoned|stoning|sexual|sexually|negro|negroes|hell|adultery|harlot|virgin)$/i;
@@ -919,7 +919,25 @@
   function earsResult(words, heardTo) {
     if (heardTo != null && isFinite(heardTo)) EARS.heardTo = Math.max(EARS.heardTo, heardTo);
     if (!words || !words.length) return;
-    if (haveCaptions()) { S.heard = (S.heard || []).concat(words).slice(-4000); snapToHeard(words); EARS.words += words.length; return; }
+    if (haveCaptions()) {
+      S.heard = (S.heard || []).concat(words).slice(-4000); snapToHeard(words); EARS.words += words.length;
+      if (CFG.neverMiss !== false) {            // every listener counts: a bad word heard ahead that no caption covers
+        src('ears', 'ears', true);
+        const ws = words.slice().sort((a, b) => a.s - b.s);
+        let joined = '', at = [];
+        for (const w of ws) { at.push(joined.length); joined += w.w + ' '; }
+        for (const h of M.find(joined)) {
+          let k = at.length - 1; while (k > 0 && at[k] > h.cs) k--;
+          const w = ws[k];
+          const covered = S.windows.some((x) => !LISTENERS.has(x.src) && x.s + offsetOf(x.src) <= w.e + 0.1 && x.e + offsetOf(x.src) >= w.s - 0.1);
+          if (covered) continue;
+          S.windows.push({ s: w.s - 0.12, e: w.e + 0.15, src: 'ears', word: h.word, cat: h.cat, cue: { text: w.w, s: w.s, e: w.e }, exact: 'heard' });
+          S.sources.ears.cues++;
+        }
+        S.windows.sort((a, b) => a.s - b.s);
+      }
+      return;
+    }
     src('ears', 'ears', true);
     // group into lines of ~10 words so phrase rules ("oh my god") still match
     for (let i = 0; i < words.length; i += 10) {
@@ -1934,7 +1952,7 @@
       for (let i = 0; i < toks.length; i++) { if (normText(toks[i]) === h.n && idx < 0) { idx = i; cs = pos; } pos += toks[i].length + 1; }
       if (idx >= 0) pinLine(c, cap.o, idx, h);
     }
-    if (!bad || h.score < (CFG.grandma ? 0.3 : 0.5) || h.done) return;
+    if (!bad || h.score < (CFG.neverMiss !== false ? 0 : CFG.grandma ? 0.3 : 0.5) || h.done) return;   // never miss: anything any engine heard
     h.done = true;
     LIVE.learned.words.push({ s: +h.s.toFixed(2), e: +h.e.toFixed(2), w: hits[0].word, cat: hits[0].cat });
     // was it covered? (the window that played, from captions, a map or listening ahead)
