@@ -731,7 +731,7 @@
   const NOCAP = { since: 0, told: false, el: null };
   function noCaptionsGuard(v, t) {
     if (v.paused || t < 0.5) { NOCAP.since = 0; return false; }
-    const caps = Object.entries(S.sources).some(([k, so]) => !LISTENERS.has(k) && so.cues > 0 &&
+    const caps = Object.entries(S.sources).some(([k, so]) => !LISTENERS.has(k) && so.cues > 0 && !(so.kind === 'outside' && !so.aligned) &&
       !(k.startsWith('yt:') && currentYouTubeId() && k !== 'yt:' + currentYouTubeId()));
     const earsAhead = EARS.heardTo - t > 0.8 && !EARS.drm;
     const guard = !caps && !earsAhead && (v.duration > 90 || !isFinite(v.duration));   // short clips and previews: no
@@ -746,6 +746,10 @@
     }
     const host = document.fullscreenElement || document.webkitFullscreenElement || document.body;
     if (NOCAP.el.parentElement !== host) host.appendChild(NOCAP.el);
+    const lining = Object.values(S.sources).some((so) => so.kind === 'outside' && !so.aligned && so.cues > 0);
+    const say = lining ? '\u{1F42C} Lining up your movie plan with what\'s playing… sound is back in a few seconds.'
+      : '\u{1F42C} Sound is off: the dolphins need captions to keep this clean. Turn on CC / Subtitles in the player.';
+    if (NOCAP.el.textContent !== say) NOCAP.el.textContent = say;
     NOCAP.el.style.display = 'block';
     return true;
   }
@@ -925,6 +929,7 @@
    *  can be minutes away from the video clock). */
   const ALIGN = {};
   function alignFromHeard(words) {
+    if (AD.on) return;                                     // an ad: its words say nothing about the movie's timing
     const good = words.filter((w) => normText(w.w).length >= 5 && !/^(there|their|about|would|could|should|right|thing|think|going|really|people|because|what's|that's)$/i.test(normText(w.w)));
     if (!good.length) return;
     for (const [key, so] of Object.entries(S.sources)) {
@@ -941,7 +946,26 @@
           if (++found > 40) break;            // a very common word: too many places to say anything
         }
         if (so.anchors) for (const an of so.anchors) { if (an.w === n && cands.length < 40) cands.push(Math.round((w.s - an.t) * 2) / 2); }
-        if (cands.length) { for (const bin of cands) A.votes.set(bin, (A.votes.get(bin) || 0) + 1 / cands.length); A.n++; }
+        if (cands.length) {
+          for (const bin of cands) A.votes.set(bin, (A.votes.get(bin) || 0) + 1 / cands.length); A.n++;
+          (A.recent = A.recent || []).push({ t: w.s, cands });
+        }
+      }
+      // what the last 20 seconds of heard words say: after an ad break or a different cut, this moves first
+      if (so.kind === 'outside' && A.recent && A.recent.length) {
+        const newest = Math.max(...A.recent.map((x) => x.t));
+        A.recent = A.recent.filter((x) => x.t > newest - 12);
+        const rv = new Map();
+        for (const x of A.recent) for (const b of x.cands) rv.set(b, (rv.get(b) || 0) + 1 / x.cands.length);
+        const rs = (b) => [-1, -0.5, 0, 0.5, 1].reduce((t, k) => t + (rv.get(b + k) || 0), 0);
+        let lb = null, ls = 0, l2 = 0;
+        for (const b of rv.keys()) { const v = rs(b); if (v > ls) { if (lb == null || Math.abs(b - lb) > 2) l2 = ls; ls = v; lb = b; } else if (Math.abs(b - lb) > 2 && v > l2) l2 = v; }
+        if (lb != null && ls >= 2.5 && ls >= l2 * 1.5) {
+          const ts = A.recent.map((x) => x.t).sort((a, b) => a - b);
+          if (!so.aligned) { so.offset = lb; so.aligned = true; so.calibrated = true; post('calibrated', { source: key, offset: lb, by: 'heard words', votes: +ls.toFixed(1) }); }
+          noteLocal(so, ts[ts.length - 1], lb, true);   // the newest heard word: where the stretch is now
+          if (Math.abs(lb - so.offset) > 0.6 && !A.toldLocal) { A.toldLocal = true; post('calibrated', { source: key, offset: lb, by: 'heard words, this part (ad break or other cut)', votes: +ls.toFixed(1) }); }
+        }
       }
       if (A.n < 6) continue;
       // the winning shift: the best 1.5 s neighbourhood, and it must clearly beat the runner-up
@@ -949,6 +973,7 @@
       let best = null, bs = 0, second = 0;
       for (const b of A.votes.keys()) { const v = sum(b); if (v > bs) { if (best == null || Math.abs(b - best) > 2) second = bs; bs = v; best = b; } else if (Math.abs(b - best) > 2 && v > second) second = v; }
       if (best == null || bs < 3 || bs < second * 1.8) continue;
+      if (so.kind === 'outside') { const vs = good.map((w) => w.s); noteLocal(so, vs[vs.length >> 1], best); }
       if (Math.abs(so.offset - best) > 0.4 || !so.calibrated) {
         so.offset = best; so.calibrated = true; so.aligned = true;
         post('calibrated', { source: key, offset: +best.toFixed(2), by: 'heard words', votes: +bs.toFixed(1) });
@@ -984,11 +1009,19 @@
       let best = null, bs = 0;
       for (const b of votes.keys()) { const v = (votes.get(b - 0.5) || 0) + votes.get(b) + (votes.get(b + 0.5) || 0); if (v > bs) { bs = v; best = b; } }
       if (so.lastTries !== tries) { so.lastTries = tries; post('diag', { t: 0, muting: false, windows: S.windows.length, next: null, sources: 'outside lining up: ' + tries + ' matching lines, best ' + bs + ' at ' + best }); }
-      if (best == null || bs < 3 || bs < tries * 0.4) continue;
+      if (best == null || bs < 3 || bs < tries * 0.4) {
+        // no overall agreement (a different cut?): still keep matches that agree locally
+        if (so.aligned) for (const c of S.cues) { if (c.src !== key || !c.norm || c.norm.length < 14) continue; const k = c.norm.slice(0, 14);
+          const at = seen.get(k) === 1 ? byText.get(k) : null; if (at != null) noteLocal(so, at, at - c.s); }
+        continue;
+      }
       // fine-tune inside the winning half second
       const near = []; for (const c of S.cues) { if (c.src !== key || !c.norm || c.norm.length < 14) continue; const k = c.norm.slice(0, 14); const at = seen.get(k) === 1 ? byText.get(k) : null; if (at != null && Math.abs(at - c.s - best) <= 0.75) near.push(at - c.s); }
       near.sort((a, b) => a - b);
       const med = near.length ? near[near.length >> 1] : best, agree = bs;
+      // every matching line is also a local anchor (for other cuts, ad breaks, intros)
+      for (const c of S.cues) { if (c.src !== key || !c.norm || c.norm.length < 14) continue; const k = c.norm.slice(0, 14);
+        const at = seen.get(k) === 1 ? byText.get(k) : null; if (at != null) noteLocal(so, at, at - c.s); }
       if (!so.aligned || Math.abs(so.offset - med) > 0.25) {
         so.offset = med; so.aligned = true; so.calibrated = true;
         post('calibrated', { source: key, offset: +med.toFixed(2), by: 'matching lines', votes: agree });
@@ -1490,7 +1523,57 @@
   function chirpStop() { chirpNodes.forEach((n) => { try { n.stop(); } catch (e) {} }); chirpNodes = []; }
 
   // ------------------------------------------------------------------ the scheduler
-  const offsetOf = (key) => { const so = S.sources[key]; return so ? so.offset : 0; };
+  /** how far a source's clock is from the video's. Outside files and .blp files can have a different offset in
+   *  different parts (another service's cut, ad breaks, a longer intro), so near the playing position the local
+   *  line-up wins over the overall one. */
+  let NOW_T = 0;
+  const offsetOf = (key) => {
+    const so = S.sources[key];
+    if (!so) return 0;
+    const L = so.local;
+    if (L && L.length) {
+      // the three nearest places in time (an ad break or a cut changes the offset at one point, not gradually)
+      // the offset holds from one place to the next: use the latest place already passed (else the next one ahead)
+      let last = null, next = null;
+      for (const a of L) { if (a.v <= NOW_T + 0.5) last = a; else { next = a; break; } }
+      const pick = last && NOW_T - last.v < 180 ? last : next && next.v - NOW_T < 60 ? next : null;
+      if (pick && Math.abs(pick.off - so.offset) > 0.6) return pick.off;
+    }
+    return so.offset;
+  };
+  /** remember one place where a source's line and the video agree (video time v, offset off) */
+  function noteLocal(so, v, off, strong) {
+    if (!so.local) so.local = [];
+    const L = so.local;
+    if (strong) {
+      // a consensus of the last seconds of heard words: it replaces what was believed about this stretch
+      for (let i = L.length - 1; i >= 0; i--) if (Math.abs(L[i].v - v) < 8 && Math.abs(L[i].off - off) > 0.6) L.splice(i, 1);
+      if (!L.some((a) => Math.abs(a.v - v) < 1.5)) { L.push({ v: +v.toFixed(2), off: +off.toFixed(2) }); L.sort((a, b) => a.v - b.v); }
+      if (so.platformMap && so.delta == null) applyPlatformMap(so, v, off);
+      return;
+    }
+    if (L.some((a) => Math.abs(a.v - v) < 1.5)) return;
+    // ignore a single odd match: it must sit within 1 s of another match close by, or of the overall offset
+    const ok = Math.abs(off - so.offset) < 1.0 || L.some((a) => Math.abs(a.v - v) < 90 && Math.abs(a.off - off) < 1.0);
+    if (!ok) { (so.pending = so.pending || []).push({ v, off }); so.pending = so.pending.slice(-40);
+      const twin = so.pending.filter((a) => Math.abs(a.v - v) < 90 && Math.abs(a.off - off) < 1.0);
+      if (twin.length < 2) return; }
+    L.push({ v: +v.toFixed(2), off: +off.toFixed(2) });
+    L.sort((a, b) => a.v - b.v);
+    if (L.length > 3000) L.splice(0, L.length - 3000);
+    if (so.platformMap && so.delta == null) applyPlatformMap(so, v, off);
+  }
+  /** a map saved the last time this title played on this service: one confirmed match lines up the whole thing */
+  function applyPlatformMap(so, v, off) {
+    const P = so.platformMap;                                    // [{b: .blp time, off}]
+    const b = v - off;
+    let best = null; for (const a of P) if (!best || Math.abs(a.b - b) < Math.abs(best.b - b)) best = a;
+    if (!best || Math.abs(best.b - b) > 120) return;
+    so.delta = off - best.off;                                   // this session's clock vs the saved one
+    for (const a of P) so.local.push({ v: +(a.b + a.off + so.delta).toFixed(2), off: +(a.off + so.delta).toFixed(2), saved: true });
+    so.local.sort((x, y) => x.v - y.v);
+    post('calibrated', { source: 'platform map', offset: +so.delta.toFixed(2), by: 'saved map for this service', votes: P.length });
+  }
   const trusted = (key) => {
     const so = S.sources[key];
     if (!so) return false;
@@ -1842,6 +1925,7 @@
       post('diag', { t: +t.toFixed(1), muting, windows: S.windows.length, next: next ? +(next.s + offsetOf(next.src) - t).toFixed(1) : null,
         sources: Object.entries(S.sources).map(([k, so]) => (LISTENERS.has(k) ? k : k.slice(0, 4) + '…' + k.slice(-12)) + ':' + so.cues + (so.exact ? 'x' : '') + (so.calibrated ? 'c' : '') + (trusted(k) ? 'T' : '') + '@' + so.offset.toFixed(1)).join(' ') });
     }
+    NOW_T = t;
     const wins = activeWindowsAt(t);
     if (CFG.neverMiss !== false && !wins.length) {             // never miss: every caption source counts, trusted or not
       for (const w of S.windows) {
@@ -2130,6 +2214,30 @@
     chirpNodes.push(src);
     return true;
   }
+  // ---- ad breaks: players mark them on the page ("Ad 1 of 2", a countdown, an ad badge). Noted for the review;
+  // heard words during an ad never move the line-up. Unlocked ads also get the usual picture checks. Nothing is saved.
+  const AD = { on: false, from: 0, breaks: [] };
+  const AD_SEL = '.ad-showing,.ad-interrupting,[class*="ad-badge"],[class*="adBadge"],[class*="ad-countdown"],[class*="AdCountdown"],[data-testid*="ad-"],[class*="ad-overlay"],[aria-label^="Advertisement"]';
+  const AD_TEXT = /^\s*(ad\b|ad \d+ of \d+|advertisement|your (video|show|program) will (resume|continue)|ads?\s*[·•:]\s*\d)/i;
+  function adCheck() {
+    const v = mainVideo(); if (!v) return;
+    let on = false;
+    try {
+      on = !!document.querySelector(AD_SEL);
+      if (!on) for (const el of document.querySelectorAll('[class*="ad" i] span, [class*="Ad"] div, [aria-live] span')) {
+        const tx = (el.textContent || '').trim();
+        if (tx.length < 40 && AD_TEXT.test(tx) && el.getBoundingClientRect().width > 0) { on = true; break; }
+      }
+    } catch (e) {}
+    if (on && !AD.on) { AD.on = true; AD.from = v.currentTime; post('ad', { on: true, t: v.currentTime }); }
+    else if (!on && AD.on) {
+      for (const [k, so] of Object.entries(S.sources)) if (so.kind === 'outside' && so.aligned) {
+        so.aligned = false; so.local = (so.local || []).filter((a) => a.v < AD.from);   // the movie may resume elsewhere
+        if (ALIGN[k]) ALIGN[k].recent = [];
+      }
+      AD.on = false; AD.breaks.push([AD.from, v.currentTime]); post('ad', { on: false, t: v.currentTime, len: +(v.currentTime - AD.from).toFixed(1) }); }
+  }
+  setInterval(adCheck, 500);
   // ---- review: everything heard and decided, kept so it can be saved as a .blp (never any sound)
   const REVIEW = { heard: [], spans: [], marks: [] };
   function reviewNote(r) {
@@ -2182,7 +2290,8 @@
     if (REVIEW.marks.length) made.add('you');
     return { ok: true, timeline: ref, duration: v && isFinite(v.duration) ? toRef(v.duration) : null, lines, bleeps, scenes,
       heard: REVIEW.spans.map(([a, b]) => [toRef(a), toRef(b)]), anchors: anchors.slice(-20000), training: training.slice(-20000),
-      marks: REVIEW.marks.map((m) => ({ t: toRef(m.t), what: m.what })), made_by: [...made] };
+      marks: REVIEW.marks.map((m) => ({ t: toRef(m.t), what: m.what })), made_by: [...made],
+      ads: AD.breaks.map(([a, b]) => ({ at: toRef(a), len: +(b - a).toFixed(1) })), service: location.host };
   }
   /** a saved .blp: lined up like outside captions, then every bleep and scene applies exactly as written */
   function loadBlp(d) {
@@ -2201,6 +2310,8 @@
     S.windows.sort((a, b) => a.s - b.s);
     // heard anchors line it up even where the service has no captions
     if (d.anchors && d.anchors.length) so.anchors = d.anchors;
+    const pm = d.platforms && d.platforms[location.host];
+    if (pm && pm.length) so.platformMap = pm;
     logEv('.blp loaded: ' + (d.bleeps || []).length + ' bleeps, ' + (d.scenes || []).length + ' scenes');
     try { alignBetween(); } catch (e) {}
     return (d.bleeps || []).length;
@@ -2368,6 +2479,13 @@
     reviewDump(tok) { if (tok !== TOKEN) return null; return reviewDump(); },
     loadBlp(d, tok) { if (tok !== TOKEN) return 0; return loadBlp(d); },
     voices(map, tok) { if (tok !== TOKEN) return 0; return setVoices(map); },
+    blpMap(tok) {
+      if (tok !== TOKEN) return null;
+      const e = Object.entries(S.sources).find(([k, so]) => so.blp && so.aligned && so.local && so.local.length >= 5);
+      if (!e) return null;
+      const so = e[1];
+      return { host: location.host, map: so.local.filter((a) => !a.saved).map((a) => ({ b: +(a.v - a.off).toFixed(2), off: a.off })) };
+    },
     mark(what, tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v) REVIEW.marks.push({ t: v.currentTime, what }); },
     review(on, tok) { if (tok !== TOKEN) return; CFG.reviewing = !!on; },
     ears(words, tok, heardTo) { if (tok !== TOKEN) return; earsResult(words, heardTo); },

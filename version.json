@@ -1,13 +1,13 @@
 {
-  "version": "1.5.0",
-  "build": 56,
-  "notes": "1.5.0: Auto review and movie plans. Pick a movie and the app listens to the whole thing and saves a .blp: exact instructions for every bleep and scene (no sound is ever saved). Turn a plan on per movie, choose its level (Grandma, G, PG, PG-13), a computer voice, and the word that replaces each bleeped word. Covered scenes show a short story note. Also fixes some dolphins being skipped on Disney+.",
+  "version": "1.5.1",
+  "build": 57,
+  "notes": "1.5.1: Movie plans now work on every service. A .blp made on Disney+ lines itself up on Apple TV, Netflix and the rest, including different cuts and ad breaks, and remembers each service so it's ready faster next time. Auto review now runs hidden in the background, pauses while you watch, and continues later if you quit.",
   "date": "2026-12-27",
-  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.0-56/DolphinFilter-mac.zip",
-  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.0-56/DolphinFilter.ipa",
+  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.1-57/DolphinFilter-mac.zip",
+  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.1-57/DolphinFilter.ipa",
   "page": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest",
   "filter": {
-    "build": 56,
+    "build": 57,
     "js": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/dolphin-watch.js",
     "config": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/filter-config.json"
   }
