@@ -18,3 +18,4 @@ code{background:#ffffff18;padding:1px 5px;border-radius:5px}footer{text-align:ce
 .moments{max-height:320px;overflow:auto;padding-left:22px;font-size:14px;color:var(--muted)}.moments li{margin:2px 0}.moments b{color:var(--ink);font-variant-numeric:tabular-nums}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}details{margin:10px 0}summary{cursor:pointer;color:var(--aqua)}
 .saved{list-style:none;padding:0;margin:8px 0 0}.saved li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.05);margin:4px 0}.saved button{font:inherit;font-size:13px;border:0;border-radius:8px;padding:4px 10px;background:rgba(255,255,255,.12);color:inherit;cursor:pointer}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;word-break:break-all;user-select:all;background:rgba(255,255,255,.06);padding:6px 8px;border-radius:8px}
