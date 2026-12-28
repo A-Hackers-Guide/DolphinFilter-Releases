@@ -19,19 +19,19 @@
       "versions": [
         {
           "version": "1.6.0",
-          "buildVersion": "82",
+          "buildVersion": "83",
           "date": "2026-12-28",
-          "localizedDescription": "Overnight update: TV episodes by name in the review queue (\"Loki S2 E1\"), reviews stop when a service autoplays the next title, captions-only reviews finish in minutes when listening isn't allowed, exact-title subtitles, backups before a plan is replaced, no more freezes (Keychain, audio), Import/Share .blp in the app, 'Something got through' button (Mac, iPhone, browser add-on), episode-aware movie plans on iPhone, a simpler and stricter website.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.6.0-82/DolphinFilter.ipa",
-          "size": 1688911,
+          "localizedDescription": "TV episodes by name in the review queue (\"Loki S2 E1\"), the next episode of the same show opens correctly, reviews stop when a service autoplays the next title, captions-only reviews finish in minutes when listening isn't allowed, exact-title subtitles, backups before a plan is replaced, no more freezes, Import/Share .blp, 'Something got through' on Mac, iPhone and the browser add-on.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.6.0-83/DolphinFilter.ipa",
+          "size": 1688913,
           "minOSVersion": "17.0"
         }
       ],
       "version": "1.6.0",
       "versionDate": "2026-12-28",
-      "versionDescription": "Overnight update: TV episodes by name in the review queue (\"Loki S2 E1\"), reviews stop when a service autoplays the next title, captions-only reviews finish in minutes when listening isn't allowed, exact-title subtitles, backups before a plan is replaced, no more freezes (Keychain, audio), Import/Share .blp in the app, 'Something got through' button (Mac, iPhone, browser add-on), episode-aware movie plans on iPhone, a simpler and stricter website.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.6.0-82/DolphinFilter.ipa",
-      "size": 1688911,
+      "versionDescription": "TV episodes by name in the review queue (\"Loki S2 E1\"), the next episode of the same show opens correctly, reviews stop when a service autoplays the next title, captions-only reviews finish in minutes when listening isn't allowed, exact-title subtitles, backups before a plan is replaced, no more freezes, Import/Share .blp, 'Something got through' on Mac, iPhone and the browser add-on.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.6.0-83/DolphinFilter.ipa",
+      "size": 1688913,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
