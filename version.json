@@ -1,13 +1,13 @@
 {
-  "version": "1.5.2",
-  "build": 58,
-  "notes": "1.5.2: Auto review fixes from a real full-movie review: it now catches every listed word (it found none before because of a bug), records everything so each movie plan's level can choose, ignores trailers and ads, keeps files clean, and has its own Auto review tab with live progress. Covers that are close together are joined so the picture comes back fewer times.",
+  "version": "1.5.3",
+  "build": 60,
+  "notes": "1.5.3: Check & repair for .blp files (makes sure every bad word in the captions has a bleep, runs after every review), Review again from the start, and reviews now hear every word untouched while the speakers stay off.",
   "date": "2026-12-27",
-  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.2-58/DolphinFilter-mac.zip",
-  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.2-58/DolphinFilter.ipa",
+  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.3-60/DolphinFilter-mac.zip",
+  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.3-60/DolphinFilter.ipa",
   "page": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest",
   "filter": {
-    "build": 58,
+    "build": 60,
     "js": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/dolphin-watch.js",
     "config": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/filter-config.json"
   }

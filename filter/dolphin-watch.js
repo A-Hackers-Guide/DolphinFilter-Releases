@@ -1907,13 +1907,13 @@
     const scEnd = sc ? sc.e + (sc.auto ? offsetOf(sc.src) : 0) : 0;
     if (sc && sc !== lastScene) { lastScene = sc; if (sc.auto) post('scene', { action: scAction, auto: sc.kind, s: sc.s, e: scEnd }); }
     if (!sc) lastScene = null;
-    if (sc && scAction === 'skip' && !v.paused) {
+    if (!CFG.observe && sc && scAction === 'skip' && !v.paused) {
       S.stats.skipped++;
       if (!sc.auto) post('scene', { action: 'skip', s: sc.s, e: sc.e });
       seekTo(v, scEnd + 0.05);
       return;
     }
-    const wantCover = panic || (sc && scAction === 'cover');
+    const wantCover = !CFG.observe && (panic || (sc && scAction === 'cover'));   // a review only watches: it never covers
     if (wantCover && wireless && sc && !panic) { seekTo(v, scEnd + 0.05); return; }   // covers can't reach a direct-AirPlay TV: skip instead
     coverStory = (!panic && sc && sc.story) || '';
     if (wantCover) cover(true, v.getBoundingClientRect(), panic ? 'other' : (sc && sc.kind) || 'other'); else if (covering) cover(false);
@@ -1939,7 +1939,7 @@
     }
     const fb = t >= fallbackFrom && t < fallbackUntil && fallbackUntil > 0;
     const noSafety = CFG.neverMiss !== false && CFG.enabled && noCaptionsGuard(v, t);
-    const wantMute = panic || (sc && sc.action === 'mute') || wantCover || wins.length > 0 || fb || noSafety;
+    const wantMute = !CFG.observe && (panic || (sc && sc.action === 'mute') || wantCover || wins.length > 0 || fb || noSafety);   // ...or mutes: it must hear every word to time it
     if (wantMute) {
       const w = wins[0];
       chirpFor = w || null;
