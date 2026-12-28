@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.8.2",
-          "buildVersion": "94",
+          "version": "1.8.3",
+          "buildVersion": "96",
           "date": "2026-12-28",
-          "localizedDescription": "iPhone opens .pblp public plans from the DolphinFilter Library.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.2-94/DolphinFilter.ipa",
-          "size": 1692147,
+          "localizedDescription": "iPhone refuses tampered public plans, like the library and the Mac.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.3-96/DolphinFilter.ipa",
+          "size": 1693490,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.8.2",
+      "version": "1.8.3",
       "versionDate": "2026-12-28",
-      "versionDescription": "iPhone opens .pblp public plans from the DolphinFilter Library.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.2-94/DolphinFilter.ipa",
-      "size": 1692147,
+      "versionDescription": "iPhone refuses tampered public plans, like the library and the Mac.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.3-96/DolphinFilter.ipa",
+      "size": 1693490,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
