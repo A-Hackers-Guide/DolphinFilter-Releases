@@ -16,6 +16,22 @@
   <p>Bad words become dolphin chirps. Scenes you don't want get a dolphin cover. On the streaming sites you already use.</p>
 </header>
 <main>
+  <section class="card watch" id="watch" hidden>
+    <p class="kicker">Shared with you</p>
+    <h2 id="wTitle"></h2>
+    <p id="wMeta" class="muted"></p>
+    <div class="stats" id="wStats"></div>
+    <label class="row">How strict <select id="wRating">
+      <option value="grandma">Grandma: nothing gets through</option><option value="g">G</option><option value="pg">PG</option><option value="pg13">PG-13</option>
+    </select></label>
+    <ol class="steps">
+      <li id="wStep1"><b>Add-on</b> <span id="wExt">Looking for DolphinFilter in this browser…</span></li>
+      <li><b>Sign in and press Play</b> on the service's own page. Your password goes only to them, never to this site.</li>
+    </ol>
+    <button class="btn big" id="wGo" type="button">Sign in and watch</button>
+    <p id="wNote" class="status" hidden></p>
+    <p class="muted small">The plan comes straight from the DolphinFilter Library on GitHub. It holds only when to bleep and cover: no captions, no video, nothing about you. <a href="#" id="wMore">See every moment</a></p>
+  </section>
   <section class="card" id="step1">
     <h2><span class="n">1</span> Get DolphinFilter</h2>
     <div class="grid">

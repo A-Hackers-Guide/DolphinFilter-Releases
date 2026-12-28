@@ -8,6 +8,16 @@
     pg: { words: ['minced'], scenes: ['scary'] }, pg13: { words: ['minced', 'insults', 'mild', 'crude'], scenes: ['scary'] },
   };
   const CAT = { strong: 'Strong words', mild: 'Mild words', minced: 'Gosh & darn', insults: 'Insults', lord: "Lord's name", crude: 'Crude', suggestive: 'Suggestive', slurs: 'Slurs' };
+  // the streaming sites a plan may send you to (the same list the library checks); nothing else is ever opened
+  const SERVICES = { 'www.hbomax.com': 'HBO Max', 'app.roku.com': 'The Roku Channel', 'www.nick.com': 'Nick Jr.', 'www.disneyplus.com': 'Disney+', 'disneyplus.com': 'Disney+', 'www.netflix.com': 'Netflix', 'www.hulu.com': 'Hulu', 'play.hbomax.com': 'HBO Max', 'play.max.com': 'HBO Max', 'www.max.com': 'HBO Max', 'www.amazon.com': 'Prime Video', 'www.primevideo.com': 'Prime Video', 'tv.apple.com': 'Apple TV+', 'www.peacocktv.com': 'Peacock', 'www.paramountplus.com': 'Paramount+', 'www.starz.com': 'Starz', 'www.mgmplus.com': 'MGM+', 'www.amcplus.com': 'AMC+', 'www.discoveryplus.com': 'Discovery+', 'www.britbox.com': 'BritBox', 'www.crunchyroll.com': 'Crunchyroll', 'app.plex.tv': 'Plex', 'watch.plex.tv': 'Plex', 'tubitv.com': 'Tubi', 'pluto.tv': 'Pluto TV', 'therokuchannel.roku.com': 'The Roku Channel', 'www.pbs.org': 'PBS', 'www.philo.com': 'Philo', 'watch.sling.com': 'Sling TV', 'www.fubo.tv': 'fubo', 'tv.youtube.com': 'YouTube TV', 'pbskids.org': 'PBS KIDS', 'disneynow.com': 'DisneyNOW', 'www.nickjr.com': 'Nick Jr.', 'www.cartoonnetwork.com': 'Cartoon Network', 'www.youtubekids.com': 'YouTube Kids', 'www.youtube.com': 'YouTube', 'youtube.com': 'YouTube' };
+  function watchUrl(u) {
+    if (typeof u !== 'string' || u.length > 200) return '';
+    let x; try { x = new URL(u); } catch (e) { return ''; }
+    if (x.protocol !== 'https:' || !SERVICES[x.hostname] || x.username || x.password || x.port || !/^[A-Za-z0-9/_.%~-]{0,160}$/.test(x.pathname)) return '';
+    const v = x.hostname.endsWith('youtube.com') ? /(?:^|&)v=([A-Za-z0-9_-]{6,20})(?:&|$)/.exec(x.search.slice(1)) : null;
+    return 'https://' + x.hostname + x.pathname + (v ? '?v=' + v[1] : '');
+  }
+  const homeOf = (host) => (SERVICES[host] ? 'https://' + host + '/' : '');
   if (window.top !== window.self) { document.documentElement.textContent = ''; return; }   // never inside another site's frame
   let blp = null, ext = false;
 
@@ -25,7 +35,7 @@
     const pick = (x, ks) => { const o = {}; for (const k of ks) if (x[k] !== undefined) o[k] = x[k]; return o; };
     return { format: 'blp', version: 1, title: p.title.slice(0, 200), duration: p.duration, lines: [], sure: 1, platforms: {},
       bleeps: p.bleeps.map((b) => pick(b, ['s', 'e', 'cat', 'w', 'ok', 'how'])), scenes: (p.scenes || []).map((x) => pick(x, ['s', 'e', 'kind'])),
-      library: typeof p.hash === 'string' ? p.hash.slice(0, 16) : '' };
+      library: typeof p.hash === 'string' ? p.hash.slice(0, 16) : '', service: SERVICES[p.service] ? p.service : '', watch: watchUrl(p.watch), plan: { rating: 'grandma' } };   // library plans start strict
   }
   // a bleep is dropped at a looser strength ONLY where the engines marked it sure (older plans: by word type)
   const dropped = (d, b, r) => (d.sure ? Array.isArray(b.ok) && b.ok.includes(r) : RATINGS[r].words.includes(b.cat));
@@ -104,7 +114,7 @@
         li.append(name, rm); ul.appendChild(li);
       }
       ul.hidden = !ul.children.length;
-      if (blp) show();
+      if (blp) { show(); if (document.body.classList.contains('shared')) showWatch(); }
     }
     if (m.type === 'saved') {
       $('sent').hidden = false;
@@ -117,6 +127,7 @@
     return {   // only what the add-on needs: no listening data
       format: 'blp', version: blp.version, title: blp.title, duration: blp.duration, sure: blp.sure ? 1 : undefined,
       lines: blp.lines || [], bleeps: blp.bleeps || [], scenes: blp.scenes || [], platforms: blp.platforms || {},
+      service: SERVICES[blp.service] ? blp.service : undefined, watch: watchUrl(blp.watch) || undefined,
       plan: { on: true, rating, story: $('story').checked, voice: '', replace: {}, allow: RATINGS[rating] },
     };
   }
@@ -156,6 +167,35 @@
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
   $('save').addEventListener('click', async () => { if (blp) download(await packed()); });
+  // ---- the share view: what someone sees when they open a family link ----
+  function showWatch() {
+    if (!blp) return;
+    document.body.classList.add('shared'); $('watch').hidden = false; $('step1').hidden = ext;
+    $('wRating').value = $('rating').value;
+    const r = $('rating').value, allow = RATINGS[r];
+    const bleeps = (blp.bleeps || []).filter((b) => !dropped(blp, b, r)), scenes = (blp.scenes || []).filter((x) => !allow.scenes.includes(x.kind));
+    $('wTitle').textContent = blp.title;
+    const dur = num(blp.duration) && blp.duration > 0 ? blp.duration : 0;
+    const w = watchUrl(blp.watch), host = (w && new URL(w).hostname) || blp.service || '', name = SERVICES[host] || '';
+    $('wMeta').textContent = (dur ? clock(dur) + ' · ' : '') + (name ? 'on ' + name : 'on your streaming service');
+    const st = $('wStats'); st.textContent = '';
+    st.append(stat('bleeps', bleeps.length), stat('covered spots', scenes.length));
+    $('wExt').textContent = ext ? 'found in this browser.' : 'not in this browser yet: get it below (one time, about two minutes), then come back to this link.';
+    $('wExt').className = ext ? 'ok' : 'no';
+    $('wGo').textContent = name ? 'Sign in and watch on ' + name : 'Use this plan, then open your streaming service';
+    $('wGo').disabled = !ext;
+  }
+  $('wRating').addEventListener('change', () => { $('rating').value = $('wRating').value; if (blp) { show(); showWatch(); } });
+  $('wMore').addEventListener('click', (e) => { e.preventDefault(); document.body.classList.toggle('more'); if (document.body.classList.contains('more')) $('step2').scrollIntoView(); });
+  $('wGo').addEventListener('click', () => {
+    if (!blp || !ext) return;
+    window.postMessage({ source: 'dolphinfilter-site', type: 'save', blp: slimPlan() }, location.origin);
+    const url = watchUrl(blp.watch) || homeOf(blp.service);
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    $('wNote').hidden = false; $('wNote').className = 'status';
+    $('wNote').textContent = url ? 'Plan added. Sign in on the new tab if it asks, find ' + blp.title + ' if it isn\'t open yet, and press Play: the dolphins start by themselves.'
+                                 : 'Plan added. Open ' + blp.title + ' on your streaming service and press Play.';
+  });
   // a library link: "#lib=<title>/<id>" names a public plan in the DolphinFilter Library on GitHub
   (async () => {
     const m = /^#lib=([a-z0-9-]{1,80})\/([0-9a-f]{16})$/.exec(location.hash);
@@ -170,8 +210,7 @@
     if (!r.ok) return fail('That plan isn\'t in the library (it may be waiting for review).');
     const b = await r.blob();
     await open(b);
-    if (blp) blp.libId = m[1] + '/' + m[2];
-    $('step2').scrollIntoView();
+    if (blp) { blp.libId = m[1] + '/' + m[2]; showWatch(); window.scrollTo(0, 0); }
   })();
   // a shared link: the plan is in the address after "#blp=" (checked exactly like a file)
   (async () => {
@@ -182,7 +221,7 @@
     catch (e) { return fail('That link is broken. Ask for the .blp file instead.'); }
     await open(new Blob([bytes]));
     history.replaceState(null, '', location.pathname);   // the plan stays in this page, not in the address bar
-    $('step2').scrollIntoView();
+    if (blp) { showWatch(); window.scrollTo(0, 0); }
   })();
   window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin);
   setTimeout(() => window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin), 1200);

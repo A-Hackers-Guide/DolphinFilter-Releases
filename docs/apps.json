@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.8.3",
-          "buildVersion": "96",
+          "version": "1.8.4",
+          "buildVersion": "98",
           "date": "2026-12-28",
-          "localizedDescription": "iPhone refuses tampered public plans, like the library and the Mac.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.3-96/DolphinFilter.ipa",
-          "size": 1693490,
+          "localizedDescription": "Copy link: generates a library link (uploads, the library checks it in about 30 seconds, then copies). The link opens a share page on the website: pick how strict, then Sign in and watch opens the movie on its own service. Auto review and the add-on now cover every streaming service on the Watch screen.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.4-98/DolphinFilter.ipa",
+          "size": 1693487,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.8.3",
+      "version": "1.8.4",
       "versionDate": "2026-12-28",
-      "versionDescription": "iPhone refuses tampered public plans, like the library and the Mac.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.3-96/DolphinFilter.ipa",
-      "size": 1693490,
+      "versionDescription": "Copy link: generates a library link (uploads, the library checks it in about 30 seconds, then copies). The link opens a share page on the website: pick how strict, then Sign in and watch opens the movie on its own service. Auto review and the add-on now cover every streaming service on the Watch screen.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.4-98/DolphinFilter.ipa",
+      "size": 1693487,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
