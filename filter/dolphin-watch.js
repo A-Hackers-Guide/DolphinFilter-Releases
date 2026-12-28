@@ -753,6 +753,33 @@
     NOCAP.el.style.display = 'block';
     return true;
   }
+  // Video-only AirPlay hands the stream to the TV: the TV fetches its own sound (and may pick another language),
+  // so no mute or dolphin made here can reach it. Only Screen Mirroring keeps the dolphins on the TV: block the rest.
+  const AIR = { el: null, told: false };
+  function airGuard(v) {
+    for (const m of media()) if (!m.__dfwNoAir) {
+      m.__dfwNoAir = true;
+      try { m.disableRemotePlayback = true; } catch (e) {}
+      m.setAttribute('x-webkit-airplay', 'deny');
+    }
+    const wireless = !!(v.webkitCurrentPlaybackTargetIsWireless || (v.remote && v.remote.state === 'connected'));
+    if (!wireless) { if (AIR.el) AIR.el.style.display = 'none'; return false; }
+    if (!v.paused) { try { v.pause(); } catch (e) {} }
+    if (!AIR.told) {
+      AIR.told = true;
+      post('warn', { msg: 'AirPlay sends the video straight to the TV, where the dolphins can\'t reach it. Stop AirPlay and use Screen Mirroring instead.' });
+    }
+    if (!AIR.el) {
+      AIR.el = document.createElement('div');
+      AIR.el.textContent = '\u{1F42C} Paused: AirPlay plays this on the TV with no filter. Stop AirPlay in the player, then use Control Center → Screen Mirroring.';
+      Object.assign(AIR.el.style, { position: 'fixed', left: '50%', top: '18px', transform: 'translateX(-50%)', zIndex: 2147483647, padding: '10px 18px',
+        borderRadius: '20px', background: 'rgba(140,30,30,0.92)', color: '#fff', font: '600 15px -apple-system, system-ui, sans-serif', pointerEvents: 'none', maxWidth: '80vw', textAlign: 'center' });
+    }
+    const host = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+    if (AIR.el.parentElement !== host) host.appendChild(AIR.el);
+    AIR.el.style.display = 'block';
+    return true;
+  }
   function haveCaptions() { return Object.entries(S.sources).some(([k, so]) => so.kind !== 'ears' && so.cues > 0 && trusted(k)); }
   function earsFlush(sb) {
     const E = sb.__dfwEars;
@@ -1056,7 +1083,7 @@
           const w = ws[k];
           const covered = S.windows.some((x) => !LISTENERS.has(x.src) && x.s + offsetOf(x.src) <= w.e + 0.1 && x.e + offsetOf(x.src) >= w.s - 0.1);
           if (covered) continue;
-          S.windows.push({ s: w.s - 0.12, e: w.e + 0.15, src: 'ears', word: h.word, cat: h.cat, cue: { text: w.w, s: w.s, e: w.e }, exact: 'heard' });
+          S.windows.push({ s: w.s - 0.12, e: w.e + 0.15, src: 'ears', word: h.word, cat: h.cat, cue: { text: w.w, s: w.s, e: w.e }, exact: 'heard', ep: EPOCH });
           S.sources.ears.cues++;
         }
         S.windows.sort((a, b) => a.s - b.s);
@@ -1527,6 +1554,10 @@
    *  different parts (another service's cut, ad breaks, a longer intro), so near the playing position the local
    *  line-up wins over the overall one. */
   let NOW_T = 0;
+  let EPOCH = 0, LAST_VT = null;
+  const EPOFF = {};
+  const EPDUR = {};          // per clock epoch: the longest video length seen (an epoch of short videos is an ad break)
+  const isAdEpoch = (ep) => ep != null && !(EPDUR[ep] > (CFG.minMovie || 600));          // per clock epoch: the review timeline's offset (the last one seen in that epoch)
   const offsetOf = (key) => {
     const so = S.sources[key];
     if (!so) return 0;
@@ -1613,6 +1644,7 @@
     const out = [];
     for (const w of S.windows) {
       if (!trusted(w.src)) continue;
+      if (w.ep != null && w.ep !== EPOCH) continue;   // heard before the video clock restarted: those times are the old clock's
       const o = offsetOf(w.src), [ws, we] = winSpan(w);
       if (ws + o - 0.04 <= t + look && t < we + o) out.push(w);
       // (no early stop: sources on shifted clocks make this list out of playback order)
@@ -1795,6 +1827,7 @@
     if (CFG.debug && v.currentSrc !== v.__dfwLoggedSrc) { v.__dfwLoggedSrc = v.currentSrc; logEv('src ' + String(v.currentSrc).slice(0, 700)); const r = v.getBoundingClientRect(); setTimeout(() => { const q = v.getBoundingClientRect(); logEv('size view=' + innerWidth + 'x' + innerHeight + ' video=' + Math.round(q.left) + ',' + Math.round(q.top) + ' ' + Math.round(q.width) + 'x' + Math.round(q.height)); }, 4000); }
     const t = v.currentTime;
     if (!CFG.enabled) { if (muting) setMute(false, ''); if (covering) cover(false); return; }
+    if (!CFG.observe && airGuard(v)) return;   // nothing unfiltered ever plays on a TV
 
     // safety delay: at the start, hold until captions are loaded (or give up after holdSeconds)
     // the safety pause is for the real show, not small or muted trailers on browse pages
@@ -1926,6 +1959,10 @@
         sources: Object.entries(S.sources).map(([k, so]) => (LISTENERS.has(k) ? k : k.slice(0, 4) + '…' + k.slice(-12)) + ':' + so.cues + (so.exact ? 'x' : '') + (so.calibrated ? 'c' : '') + (trusted(k) ? 'T' : '') + '@' + so.offset.toFixed(1)).join(' ') });
     }
     NOW_T = t;
+    if (LAST_VT != null && t < LAST_VT - 30) { EPOCH++; post('diag', { t, muting: false, windows: S.windows.length, next: null, sources: 'video clock restarted (ad break or new stream): epoch ' + EPOCH }); }
+    LAST_VT = t;
+    { const r = reviewRef(); if (r && !AD.on && v.duration > (CFG.minMovie || 600)) EPOFF[EPOCH] = offsetOf(r); }
+    if (isFinite(v.duration)) EPDUR[EPOCH] = Math.max(EPDUR[EPOCH] || 0, v.duration);
     const wins = activeWindowsAt(t);
     if (CFG.neverMiss !== false && !wins.length) {             // never miss: every caption source counts, trusted or not
       for (const w of S.windows) {
@@ -2017,7 +2054,27 @@
   }
   document.addEventListener('webkitfullscreenchange', () => { if (coverEl && covering) cover(true, mainVideo() && mainVideo().getBoundingClientRect()); });
   document.addEventListener('fullscreenchange', () => { if (coverEl && covering) cover(true, mainVideo() && mainVideo().getBoundingClientRect()); });
-  const fsTell = () => post('fullscreen', { on: !!(document.fullscreenElement || document.webkitFullscreenElement) });
+  // In full screen only: a TV button that sends DolphinFilter's own filtered player (sound swaps + dolphin covers) to the TV.
+  // The player's own AirPlay is blocked, since that would send the raw, unfiltered stream.
+  const TVB = { el: null, hide: 0 };
+  function tvButton() {
+    if (CFG.observe) return;
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fs) { if (TVB.el) TVB.el.style.display = 'none'; return; }
+    if (!TVB.el) {
+      TVB.el = document.createElement('button');
+      TVB.el.textContent = '\u{1F4FA} Play on TV with dolphins';
+      Object.assign(TVB.el.style, { position: 'fixed', right: '24px', top: '20px', zIndex: 2147483647, padding: '9px 16px', border: '0',
+        borderRadius: '18px', background: 'rgba(10,60,110,0.92)', color: '#fff', font: '600 14px -apple-system, system-ui, sans-serif',
+        cursor: 'pointer', transition: 'opacity .3s' });
+      TVB.el.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); post('tv', {}); }, true);
+      document.addEventListener('mousemove', () => { if (TVB.el) { TVB.el.style.opacity = '1'; clearTimeout(TVB.hide); TVB.hide = setTimeout(() => { if (TVB.el) TVB.el.style.opacity = '0'; }, 2500); } }, true);
+    }
+    if (TVB.el.parentElement !== fs) fs.appendChild(TVB.el);
+    TVB.el.style.display = 'block'; TVB.el.style.opacity = '1';
+    clearTimeout(TVB.hide); TVB.hide = setTimeout(() => { if (TVB.el) TVB.el.style.opacity = '0'; }, 2500);
+  }
+  const fsTell = () => { tvButton(); post('fullscreen', { on: !!(document.fullscreenElement || document.webkitFullscreenElement) }); };
   document.addEventListener('fullscreenchange', fsTell); document.addEventListener('webkitfullscreenchange', fsTell);
   if (CFG.noPip && HTMLVideoElement.prototype.requestPictureInPicture) {
     const _pip = HTMLVideoElement.prototype.requestPictureInPicture;
@@ -2140,6 +2197,61 @@
 
   // ------------------------------------------------------------------ where are we? (for per-channel / per-video rules)
   let lastCtx = '';
+  // a TV episode: "S1 E3" from the player's own labels, so each episode gets its own movie plan
+  const EP_RE = /\bS(?:eason)?\s*(\d{1,2})\s*[:,.\-·]?\s*E(?:p(?:isode)?)?\.?\s*(\d{1,3})\b/i;
+  function episodeTag() {
+    const texts = [document.title];
+    try { const md = navigator.mediaSession && navigator.mediaSession.metadata; if (md) texts.push(md.title, md.artist, md.album); } catch (e) {}
+    // only the player's own labels (never a "Continue watching" row elsewhere on the page)
+    // climbs out of shadow roots too (Disney+ draws its player inside web components)
+    const up = (n) => n && (n.parentElement || (n.getRootNode && n.getRootNode() !== n && n.getRootNode().host) || null);
+    const v = mainVideo(); let root = v; for (let i = 0; root && i < 5; i++) root = up(root) || root;
+    if (!v || !root) return '';
+    const SEL = '[class*="title" i], [class*="episode" i], [data-testid*="title" i], [data-testid*="episode" i], [aria-label*="episode" i]';
+    const look = (r, depth) => {
+      if (!r || depth > 4 || texts.length > 80) return;
+      const els = r.querySelectorAll(SEL);
+      for (let i = 0; i < els.length && i < 60; i++) { const t = els[i].textContent || els[i].getAttribute('aria-label'); if (t && t.length < 160) texts.push(t); }
+      const all = r.querySelectorAll('*');
+      for (let i = 0; i < all.length && i < 4000; i++) if (all[i].shadowRoot) look(all[i].shadowRoot, depth + 1);
+    };
+    look(root, 0);
+    if (root.getRootNode && root.getRootNode() !== document) look(document, 0);
+    for (const t of texts) { const m = EP_RE.exec(String(t || '')); if (m) return 'S' + (+m[1]) + ' E' + (+m[2]); }
+    // a player-only page (Disney+ /play/, Netflix /watch/, Max /video/watch/): nothing else is on it, so read the whole
+    // page, shadow roots included, for the episode label the player draws
+    if (/\/(play|watch|video\/watch|player)\//.test(location.pathname)) {
+      const now = Date.now();
+      if (episodeTag.at && now - episodeTag.at < 10000 && episodeTag.path === location.pathname) return episodeTag.last || '';
+      episodeTag.at = now; episodeTag.path = location.pathname; episodeTag.last = '';
+      const found = []; const ER = /\b(S(?:eason)?\s*\d{1,2}\s*[:,.\-·]?\s*E(?:p(?:isode)?)?\.?\s*\d{1,3}|Episode\s+\d{1,3}|Season\s+\d{1,2})\b/i;
+      const deep = (r, depth) => {
+        if (!r || depth > 6 || found.length > 12) return;
+        const all = r.querySelectorAll('*');
+        for (let i = 0; i < all.length && i < 6000; i++) {
+          const el = all[i];
+          if (el.shadowRoot) deep(el.shadowRoot, depth + 1);
+          if (el.children.length === 0 || el.childElementCount < 2) {
+            const t = (el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+            if (t && t.length < 120 && ER.test(t) && !found.some((f) => f.t === t)) {
+              const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+              const vis = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && cs.visibility !== 'hidden' && el.closest('[aria-hidden="true"], [hidden]') == null;
+              let anc = '', a2 = el.parentElement; for (let k = 0; a2 && k < 6; k++, a2 = a2.parentElement) anc += '<' + (a2.id ? '#' + a2.id : '') + String(a2.className || '').split(' ')[0].slice(0, 18);
+              found.push({ t: t.slice(0, 40), vis, anc, el });
+            }
+          }
+        }
+      };
+      deep(document, 0);
+      if (!episodeTag.posted || episodeTag.posted < 3) { episodeTag.posted = (episodeTag.posted || 0) + 1; post('diag', { t: 0, muting: false, windows: S.windows.length, next: null, sources: 'episode scan: ' + JSON.stringify(found.map((f) => [f.t, f.vis, f.anc])).slice(0, 900) }); }
+      const own = found.filter((f) => f.vis && !/tile|row|shelf|set-|collection|rail/i.test(f.anc));
+      for (const f of own) { const m = EP_RE.exec(f.t); if (m) return (episodeTag.last = 'S' + (+m[1]) + ' E' + (+m[2])); }
+      found.length = 0;
+      const se = found.map((f) => f.t).join(' '); const sm = /Season\s+(\d{1,2})/i.exec(se), em = /Episode\s+(\d{1,3})/i.exec(se);
+      if (sm && em) return (episodeTag.last = 'S' + (+sm[1]) + ' E' + (+em[1]));
+    }
+    return '';
+  }
   function context() {
     const h = location.host.replace(/^www\./, ''), u = new URL(location.href);
     let channel = '', channelName = '', video = '';
@@ -2163,8 +2275,9 @@
       const m = u.pathname.match(/\/(?:watch|video|play|title|movies?|series|detail|details)\/([^/?#]+)/i);
       if (m) video = h + ':' + m[1];
     }
-    const sig = h + '|' + channel + '|' + video;
-    if (sig !== lastCtx) { lastCtx = sig; post('context', { site: h, channel: channel ? h + '/' + channel : '', channelName, video, title: document.title }); }
+    const episode = episodeTag();
+    const sig = h + '|' + channel + '|' + video + '|' + episode;
+    if (sig !== lastCtx) { lastCtx = sig; post('context', { site: h, channel: channel ? h + '/' + channel : '', channelName, video, title: document.title, episode }); }
   }
   if (IS_TOP) setInterval(() => { try { context(); } catch (e) {} }, 1000);
 
@@ -2217,18 +2330,21 @@
   // ---- ad breaks: players mark them on the page ("Ad 1 of 2", a countdown, an ad badge). Noted for the review;
   // heard words during an ad never move the line-up. Unlocked ads also get the usual picture checks. Nothing is saved.
   const AD = { on: false, from: 0, breaks: [] };
-  const AD_SEL = '.ad-showing,.ad-interrupting,[class*="ad-badge"],[class*="adBadge"],[class*="ad-countdown"],[class*="AdCountdown"],[data-testid*="ad-"],[class*="ad-overlay"],[aria-label^="Advertisement"]';
+  const AD_SEL = '.ad-showing,.ad-interrupting,[class*="ad-badge"],[class*="adBadge"],[class*="ad-countdown"],[class*="AdCountdown"],[data-testid^="ad-"],[data-testid*="-ad-"],[data-testid$="-ad"],[class*="ad-overlay"],[aria-label^="Advertisement"]';
   const AD_TEXT = /^\s*(ad\b|ad \d+ of \d+|advertisement|your (video|show|program) will (resume|continue)|ads?\s*[·•:]\s*\d)/i;
   function adCheck() {
     const v = mainVideo(); if (!v) return;
     let on = false;
     try {
-      on = !!document.querySelector(AD_SEL);
+      for (const el of document.querySelectorAll(AD_SEL)) { const r = el.getBoundingClientRect(); if (r.width > 0 && r.height > 0) { on = true; break; } }
       if (!on) for (const el of document.querySelectorAll('[class*="ad" i] span, [class*="Ad"] div, [aria-live] span')) {
         const tx = (el.textContent || '').trim();
         if (tx.length < 40 && AD_TEXT.test(tx) && el.getBoundingClientRect().width > 0) { on = true; break; }
       }
     } catch (e) {}
+    // a real ad is short: "ad" on screen for minutes while a long video plays is a page part that only looks like one
+    if (on && AD.on && isFinite(v.duration) && v.duration > 1200 && !v.paused && v.currentTime - AD.from > 240) { AD.stuck = true; on = false; }
+    if (AD.stuck && on) on = false;
     if (on && !AD.on) { AD.on = true; AD.from = v.currentTime; post('ad', { on: true, t: v.currentTime }); }
     else if (!on && AD.on) {
       for (const [k, so] of Object.entries(S.sources)) if (so.kind === 'outside' && so.aligned) {
@@ -2241,13 +2357,15 @@
   // ---- review: everything heard and decided, kept so it can be saved as a .blp (never any sound)
   const REVIEW = { heard: [], spans: [], marks: [] };
   function reviewNote(r) {
+    const vv = mainVideo();
+    if (AD.on || (vv && isFinite(vv.duration) && vv.duration < (CFG.minMovie || 600))) return;   // an ad or a preview: not the movie
     const ws = r.words || [];
     if (ws.length) {
       const a = Math.min(...ws.map((w) => w.s)), b = Math.max(...ws.map((w) => w.e));
       const last = REVIEW.spans[REVIEW.spans.length - 1];
-      if (last && a <= last[1] + 1.5) last[1] = Math.max(last[1], b); else REVIEW.spans.push([a, b]);
+      if (last && last[2] === EPOCH && a <= last[1] + 1.5) last[1] = Math.max(last[1], b); else REVIEW.spans.push([a, b, EPOCH]);
     }
-    for (const w of ws) if (!REVIEW.heard.some((x) => Math.abs(x.s - w.s) < 0.08 && x.w === w.w)) REVIEW.heard.push({ w: w.w, s: w.s, e: w.e, z: w.z });
+    for (const w of ws) if (!REVIEW.heard.some((x) => Math.abs(x.s - w.s) < 0.08 && x.w === w.w)) REVIEW.heard.push({ w: w.w, s: w.s, e: w.e, z: w.z, ep: EPOCH });
     if (REVIEW.heard.length > 60000) REVIEW.heard.splice(0, 10000);
   }
   /** the timeline everything is saved on: a lined-up full caption file if there is one, else the best lined-up captions */
@@ -2264,24 +2382,28 @@
     const v = mainVideo();
     const ref = reviewRef();
     if (!ref) return { ok: false, why: 'the captions are not lined up with the sound yet' };
-    const off = offsetOf(ref), toRef = (t) => +(t - off).toFixed(3);
+    const off = offsetOf(ref), toRef = (t, ep) => +(t - (ep != null && EPOFF[ep] != null ? EPOFF[ep] : off)).toFixed(3);
     const mask = (w) => { w = String(w || ''); return w.length > 2 ? w[0] + '*'.repeat(w.length - 1) : w; };
     const lines = S.cues.filter((c) => c.src === ref).map((c) => ({ s: +c.s.toFixed(3), e: +c.e.toFixed(3), text: c.text }));
     const bleeps = [];
     for (const w of S.windows) {
       const so = S.sources[w.src];
       if (!so || (!LISTENERS.has(w.src) && !trusted(w.src))) continue;
+      if (w.src === 'map' || so.blp) continue;              // copied from a saved plan, not found in this review
       const [a, b] = winSpan(w), o = offsetOf(w.src);
       const how = w.exact === 'heard' ? (LISTENERS.has(w.src) ? 'heard' : 'heard+captions') : w.exact === 'blp' ? 'blp' : (so.kind || 'captions');
-      bleeps.push({ s: toRef(a + o), e: toRef(b + o), cat: w.cat, how, conf: /heard/.test(how) ? 0.95 : 0.85, w: mask(w.word) });
+      const ep = LISTENERS.has(w.src) ? w.ep : null;      // caption windows carry their own clock; heard ones their epoch
+      if (isAdEpoch(ep)) continue;                          // heard during an ad: not the movie
+      bleeps.push({ s: toRef(a + o, ep), e: toRef(b + o, ep), cat: w.cat, how, conf: /heard/.test(how) ? 0.95 : 0.85, w: mask(w.word) });
     }
-    const scenes = S.autoScenes.filter((x) => LISTENERS.has(x.src) || trusted(x.src))
-      .map((x) => ({ s: toRef(x.s + offsetOf(x.src)), e: toRef(x.e + offsetOf(x.src)), kind: x.kind, how: x.src === 'live' ? 'heard' : 'sound tags' }));
-    const anchors = REVIEW.heard.filter((w) => normText(w.w).length >= 5 && (w.z == null || w.z > 1)).map((w) => ({ t: toRef(w.s), w: normText(w.w) }));
-    const training = REVIEW.heard.map((w) => {
+    const scenes = S.autoScenes.filter((x) => x.src !== 'map' && !(S.sources[x.src] && S.sources[x.src].blp) && (LISTENERS.has(x.src) || trusted(x.src)))
+      .map((x) => { const ep = LISTENERS.has(x.src) ? x.ep : null; return { s: toRef(x.s + offsetOf(x.src), ep), e: toRef(x.e + offsetOf(x.src), ep), kind: x.kind, how: x.src === 'live' ? 'heard' : 'sound tags' }; });
+    const keepH = REVIEW.heard.filter((w) => !isAdEpoch(w.ep));
+    const anchors = keepH.filter((w) => normText(w.w).length >= 5 && (w.z == null || w.z > 1)).map((w) => ({ t: toRef(w.s, w.ep), w: normText(w.w) }));
+    const training = keepH.map((w) => {
       const bad = M.find(String(w.w)).length > 0;
-      const cap = S.windows.some((x) => !LISTENERS.has(x.src) && trusted(x.src) && x.s + offsetOf(x.src) <= w.e + 0.3 && x.e + offsetOf(x.src) >= w.s - 0.3);
-      return { w: mask(w.w), bad, cap, z: w.z, s: toRef(w.s) };
+      const cap = w.ep !== EPOCH ? null : S.windows.some((x) => !LISTENERS.has(x.src) && trusted(x.src) && x.s + offsetOf(x.src) <= w.e + 0.3 && x.e + offsetOf(x.src) >= w.s - 0.3);
+      return { w: mask(w.w), bad, cap, z: w.z, s: toRef(w.s, w.ep) };
     });
     const made = new Set(['captions']);
     if (S.sources[ref].kind === 'outside') made.add('outside');
@@ -2289,7 +2411,7 @@
     if (scenes.length) made.add('sounds');
     if (REVIEW.marks.length) made.add('you');
     return { ok: true, timeline: ref, duration: v && isFinite(v.duration) ? toRef(v.duration) : null, lines, bleeps, scenes,
-      heard: REVIEW.spans.map(([a, b]) => [toRef(a), toRef(b)]), anchors: anchors.slice(-20000), training: training.slice(-20000),
+      heard: REVIEW.spans.filter((x) => !isAdEpoch(x[2])).map(([a, b, ep]) => [toRef(a, ep), toRef(b, ep)]).filter(([a, b]) => b > a && a >= 0), anchors: anchors.slice(-20000), training: training.slice(-20000),
       marks: REVIEW.marks.map((m) => ({ t: toRef(m.t), what: m.what })), made_by: [...made],
       ads: AD.breaks.map(([a, b]) => ({ at: toRef(a), len: +(b - a).toFixed(1) })), service: location.host };
   }
@@ -2378,7 +2500,7 @@
     if (covered) return;
     // missed by everything else: it just played. Put a dolphin exactly on it and back up so it's never heard.
     src('live', 'live', true);
-    S.windows.push({ s: h.s - 0.06, e: h.e + 0.08, src: 'live', word: hits[0].word, cat: hits[0].cat, cue: { text: h.w, s: h.s, e: h.e }, exact: 'heard' });
+    S.windows.push({ s: h.s - 0.06, e: h.e + 0.08, src: 'live', word: hits[0].word, cat: hits[0].cat, cue: { text: h.w, s: h.s, e: h.e }, exact: 'heard', ep: EPOCH });
     S.windows.sort((a, b) => a.s - b.s);
     LIVE.stats.caught++;
     const t = v.currentTime;
@@ -2430,7 +2552,7 @@
     src('live', 'live', true);
     const near = S.autoScenes.find((x) => x.src === 'live' && x.kind === kind && t - x.e < 3);
     if (near) near.e = Math.max(near.e, t + 3);
-    else { S.autoScenes.push({ s: t - 0.5, e: t + 4, kind, src: 'live', auto: true }); LIVE.stats.sounds++; post('scene', { auto: kind, action: 'cover', how: 'heard' }); }
+    else { S.autoScenes.push({ s: t - 0.5, e: t + 4, kind, src: 'live', auto: true, ep: EPOCH }); LIVE.stats.sounds++; post('scene', { auto: kind, action: 'cover', how: 'heard' }); }
     LIVE.learned.scenes.push({ s: +(t - 2.5).toFixed(1), e: +(t + 0.5).toFixed(1), kind });
   }
   /** the saved map for this show: exact words and scenes from earlier viewings, known ahead of time */
@@ -2478,7 +2600,7 @@
       return true;
     },
     seekBy(d, tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v) seekTo(v, Math.max(0, v.currentTime + d)); },
-    airplay(tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v && v.webkitShowPlaybackTargetPicker) v.webkitShowPlaybackTargetPicker(); },
+    airplay(tok) { return; },   // video-only AirPlay can't be filtered: Screen Mirroring only
     status() { return { lines: S.cues.length, words: S.windows.length, sources: S.sources, stats: S.stats }; },
     eyes(dets, tok) { if (tok !== TOKEN) return; eyesResult(dets); },
     outside(cues, name, tok) { if (tok !== TOKEN) return 0; return outsideCaptions(cues, name); },
@@ -2503,6 +2625,17 @@
       return { host: location.host, map: so.local.filter((a) => !a.saved).map((a) => ({ b: +(a.v - a.off).toFixed(2), off: a.off })) };
     },
     mark(what, tok) { if (tok !== TOKEN) return; const v = mainVideo(); if (v) REVIEW.marks.push({ t: v.currentTime, what }); },
+    // "something got through": a dolphin over the last few seconds, now and in the movie plan (when one is lined up)
+    missed(tok) {
+      if (tok !== TOKEN) return null;
+      const v = mainVideo(); if (!v) return null;
+      const t = v.currentTime, s0 = Math.max(0, t - 3.5), e0 = Math.max(0, t - 0.2);
+      const e = Object.entries(S.sources).find(([k, so]) => so.blp && so.aligned);
+      const src = e ? e[0] : 'you';
+      const o = e ? offsetOf(src) : 0;
+      S.windows.push({ s: s0 - o, e: e0 - o, src: e ? src : 'live', word: 'missed', cat: 'strong', cue: { text: '', s: s0 - o, e: e0 - o }, exact: 'you', ep: EPOCH });
+      return e ? { title: e[0].slice(4), s: +(s0 - o).toFixed(2), e: +(e0 - o).toFixed(2) } : { title: '', s: s0, e: e0 };
+    },
     review(on, tok) { if (tok !== TOKEN) return; CFG.reviewing = !!on; },
     ears(words, tok, heardTo) { if (tok !== TOKEN) return; earsResult(words, heardTo); },
     earsLocked(tok) { if (tok !== TOKEN) return; EARS.drm = true; post('ears', { state: 'drm', why: 'engine' }); },
