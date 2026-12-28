@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.7.0",
-          "buildVersion": "86",
+          "version": "1.7.1",
+          "buildVersion": "89",
           "date": "2026-12-28",
-          "localizedDescription": "Browser add-on for Safari and Firefox (plus Chrome, Edge, Brave, Arc, Opera, Vivaldi). Share with family: text a link that carries the movie plan (or attaches the .blp); everyone watches on their own account. Covers only for sex scenes and graphic pictures: fighting is fine, every swear is still bleeped. The engine no longer crashes on overlapping video checks and restarts itself if it ever stops.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.0-86/DolphinFilter.ipa",
-          "size": 1689297,
+          "localizedDescription": "Grandma listening reads ahead with the careful speech model, so split-up strong swears are caught on plain video and YouTube-style players.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.1-89/DolphinFilter.ipa",
+          "size": 1689302,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.7.0",
+      "version": "1.7.1",
       "versionDate": "2026-12-28",
-      "versionDescription": "Browser add-on for Safari and Firefox (plus Chrome, Edge, Brave, Arc, Opera, Vivaldi). Share with family: text a link that carries the movie plan (or attaches the .blp); everyone watches on their own account. Covers only for sex scenes and graphic pictures: fighting is fine, every swear is still bleeped. The engine no longer crashes on overlapping video checks and restarts itself if it ever stops.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.0-86/DolphinFilter.ipa",
-      "size": 1689297,
+      "versionDescription": "Grandma listening reads ahead with the careful speech model, so split-up strong swears are caught on plain video and YouTube-style players.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.1-89/DolphinFilter.ipa",
+      "size": 1689302,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
