@@ -53,7 +53,9 @@
           <option value="pg13">PG-13: also lets insults and crude words through</option>
         </select></label>
       <label class="row"><input type="checkbox" id="story" checked> Show a short note about what happens under a cover, so the story still makes sense</label>
-      <button class="btn" id="send" disabled>Use this plan in my browser</button>
+      <details id="momentsBox"><summary>Every moment in this plan</summary><ol id="moments" class="moments"></ol></details>
+      <div class="actions"><button class="btn" id="send" disabled>Use this plan in my browser</button>
+      <button class="btn ghost" id="save">Download to share</button></div>
       <p id="sent" class="status" hidden></p>
     </div>
   </section>

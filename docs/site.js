@@ -49,6 +49,12 @@
     const bar = $('bar'); bar.textContent = '';
     for (const b of bleeps) { const i = document.createElement('i'); i.className = 'b'; i.style.left = (100 * b.s / dur).toFixed(3) + '%'; i.style.width = Math.max(0.15, 100 * (b.e - b.s) / dur).toFixed(3) + '%'; bar.appendChild(i); }
     for (const c of scenes) { const i = document.createElement('i'); i.className = 'c'; i.style.left = (100 * c.s / dur).toFixed(3) + '%'; i.style.width = Math.max(0.2, 100 * (c.e - c.s) / dur).toFixed(3) + '%'; bar.appendChild(i); }
+    const ol = $('moments'); ol.textContent = '';
+    const tc = (t) => { t = Math.max(0, Math.floor(t)); return Math.floor(t / 3600) + ':' + String(Math.floor(t / 60) % 60).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+    const all = bleeps.map((b) => ({ s: b.s, what: 'Bleep: ' + (CAT[b.cat] || b.cat || 'word') + (typeof b.w === 'string' && /\*/.test(b.w) ? ' (' + b.w.slice(0, 20) + ')' : '') }))
+      .concat(scenes.map((c) => ({ s: c.s, what: 'Cover: ' + (c.kind || 'scene') + ' for ' + Math.max(1, Math.round(c.e - c.s)) + ' s' + (typeof c.story === 'string' && c.story ? ': ' + c.story.slice(0, 160) : '') })))
+      .sort((a, b) => a.s - b.s).slice(0, 3000);
+    for (const m of all) { const li = document.createElement('li'), b = document.createElement('b'); b.textContent = tc(m.s); li.append(b, ' ' + m.what); ol.appendChild(li); }
     $('plan').hidden = false; $('err').hidden = true; $('sent').hidden = true;
     $('send').disabled = !ext;
     $('send').textContent = ext ? 'Use this plan in my browser' : 'Add the add-on first (step 1)';
@@ -84,15 +90,26 @@
       $('sent').textContent = m.ok ? 'Done. Open ' + blp.title + ' on your streaming service and press play: the plan starts by itself.' : 'Couldn\'t add it: ' + String(m.error || '').slice(0, 120);
     }
   });
-  $('send').addEventListener('click', () => {
-    if (!blp || !ext) return;
+  function slimPlan() {
     const rating = $('rating').value;
-    const slim = {   // only what the add-on needs: no listening data
+    return {   // only what the add-on needs: no listening data
       format: 'blp', version: blp.version, title: blp.title, duration: blp.duration,
       lines: blp.lines || [], bleeps: blp.bleeps || [], scenes: blp.scenes || [], platforms: blp.platforms || {},
       plan: { on: true, rating, story: $('story').checked, voice: '', replace: {}, allow: RATINGS[rating] },
     };
-    window.postMessage({ source: 'dolphinfilter-site', type: 'save', blp: slim }, location.origin);
+  }
+  $('send').addEventListener('click', () => {
+    if (!blp || !ext) return;
+    window.postMessage({ source: 'dolphinfilter-site', type: 'save', blp: slimPlan() }, location.origin);
+  });
+  // a copy with your choices, packed the same way the app packs it, to send to family and friends
+  $('save').addEventListener('click', async () => {
+    if (!blp) return;
+    const gz = new Blob([JSON.stringify(slimPlan())]).stream().pipeThrough(new CompressionStream('gzip'));
+    const url = URL.createObjectURL(await new Response(gz).blob());
+    const a = document.createElement('a'); a.href = url;
+    a.download = (blp.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'movie') + '.blp';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
   });
   window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin);
   setTimeout(() => window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin), 1200);
