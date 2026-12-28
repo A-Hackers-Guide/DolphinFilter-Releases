@@ -234,7 +234,7 @@
       if (!re.test(c.text)) continue;
       if ((CFG.autoKinds || ['sexual', 'gore']).indexOf(kind) < 0) continue;
       const s = c.s - 1.5, e = c.e + 2.5;
-      const near = S.autoScenes.find((x) => x.src === c.src && x.kind === kind && s <= x.e + 6 && e >= x.s - 6);
+      const near = S.autoScenes.find((x) => x.src === c.src && s <= x.e + 15 && e >= x.s - 15);   // one cover for a whole stretch, not many short ones
       if (near) { near.s = Math.min(near.s, s); near.e = Math.max(near.e, e); }
       else S.autoScenes.push({ s, e, kind, src: c.src, auto: true });
     }
@@ -1008,7 +1008,7 @@
       }
       let best = null, bs = 0;
       for (const b of votes.keys()) { const v = (votes.get(b - 0.5) || 0) + votes.get(b) + (votes.get(b + 0.5) || 0); if (v > bs) { bs = v; best = b; } }
-      if (so.lastTries !== tries) { so.lastTries = tries; post('diag', { t: 0, muting: false, windows: S.windows.length, next: null, sources: 'outside lining up: ' + tries + ' matching lines, best ' + bs + ' at ' + best }); }
+      if (tries > 0 && (so.lastTries == null || Math.abs(so.lastTries - tries) > 20)) { so.lastTries = tries; post('diag', { t: 0, muting: false, windows: S.windows.length, next: null, sources: 'outside lining up: ' + tries + ' matching lines, best ' + bs + ' at ' + best }); }
       if (best == null || bs < 3 || bs < tries * 0.4) {
         // no overall agreement (a different cut?): still keep matches that agree locally
         if (so.aligned) for (const c of S.cues) { if (c.src !== key || !c.norm || c.norm.length < 14) continue; const k = c.norm.slice(0, 14);
@@ -2306,7 +2306,13 @@
     so.blp = true;
     for (const c of d.lines || []) addCue({ s: +c.s, e: +c.e, text: String(c.text || ''), src: key });
     for (const b of d.bleeps || []) S.windows.push({ s: +b.s, e: +b.e, src: key, word: b.w || b.cat, cat: b.cat || 'strong', cue: { text: '', s: +b.s, e: +b.e }, exact: 'blp' });
-    for (const x of d.scenes || []) S.autoScenes.push({ s: +x.s, e: +x.e, kind: x.kind || 'scary', src: key, auto: true, story: plan.story !== false ? x.story : '' });
+    // scenes close together are one cover (the picture comes back fewer times)
+    const scs = (d.scenes || []).map((x) => ({ s: +x.s, e: +x.e, kind: x.kind || 'scary', story: plan.story !== false ? (x.story || '') : '' })).sort((a, b) => a.s - b.s);
+    for (const x of scs) {
+      const last = S.autoScenes[S.autoScenes.length - 1];
+      if (last && last.src === key && x.s <= last.e + 15) { last.e = Math.max(last.e, x.e); if (x.story && !last.story.includes(x.story)) last.story = (last.story ? last.story + ' ' : '') + x.story; }
+      else S.autoScenes.push({ s: x.s, e: x.e, kind: x.kind, src: key, auto: true, story: x.story });
+    }
     S.windows.sort((a, b) => a.s - b.s);
     // heard anchors line it up even where the service has no captions
     if (d.anchors && d.anchors.length) so.anchors = d.anchors;
@@ -2479,6 +2485,16 @@
     reviewDump(tok) { if (tok !== TOKEN) return null; return reviewDump(); },
     loadBlp(d, tok) { if (tok !== TOKEN) return 0; return loadBlp(d); },
     voices(map, tok) { if (tok !== TOKEN) return 0; return setVoices(map); },
+    reviewStats(tok) {
+      if (tok !== TOKEN) return null;
+      const v = mainVideo();
+      const kinds = {}; for (const w of S.windows) kinds[w.cat] = (kinds[w.cat] || 0) + 1;
+      const heardSec = REVIEW.spans.reduce((t, [a, b]) => t + (b - a), 0);
+      const lined = Object.entries(S.sources).filter(([k, so]) => !LISTENERS.has(k) && so.cues > 0).map(([k, so]) => ({ name: so.blp ? 'movie plan' : so.kind === 'outside' ? 'outside captions' : 'player captions', cues: so.cues, lined: !!(so.aligned || so.calibrated || so.exact), offset: +offsetOf(k).toFixed(1) }));
+      return { t: v ? v.currentTime : 0, dur: v && isFinite(v.duration) ? v.duration : 0, playing: !!(v && !v.paused),
+        dolphins: S.windows.length, kinds, heardWords: REVIEW.heard.length, heardMin: +(heardSec / 60).toFixed(1),
+        marks: REVIEW.marks.length, ads: AD.breaks.length + (AD.on ? 1 : 0), inAd: AD.on, sources: lined, scenes: S.autoScenes.length };
+    },
     blpMap(tok) {
       if (tok !== TOKEN) return null;
       const e = Object.entries(S.sources).find(([k, so]) => so.blp && so.aligned && so.local && so.local.length >= 5);

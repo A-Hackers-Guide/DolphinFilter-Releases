@@ -1,13 +1,13 @@
 {
-  "version": "1.5.1",
-  "build": 57,
-  "notes": "1.5.1: Movie plans now work on every service. A .blp made on Disney+ lines itself up on Apple TV, Netflix and the rest, including different cuts and ad breaks, and remembers each service so it's ready faster next time. Auto review now runs hidden in the background, pauses while you watch, and continues later if you quit.",
+  "version": "1.5.2",
+  "build": 58,
+  "notes": "1.5.2: Auto review fixes from a real full-movie review: it now catches every listed word (it found none before because of a bug), records everything so each movie plan's level can choose, ignores trailers and ads, keeps files clean, and has its own Auto review tab with live progress. Covers that are close together are joined so the picture comes back fewer times.",
   "date": "2026-12-27",
-  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.1-57/DolphinFilter-mac.zip",
-  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.1-57/DolphinFilter.ipa",
+  "mac": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.2-58/DolphinFilter-mac.zip",
+  "ipa": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.5.2-58/DolphinFilter.ipa",
   "page": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest",
   "filter": {
-    "build": 57,
+    "build": 58,
     "js": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/dolphin-watch.js",
     "config": "https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Releases/main/filter/filter-config.json"
   }
