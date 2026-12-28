@@ -82,6 +82,16 @@
       const n = Array.isArray(m.plans) ? m.plans.length : 0;
       $('ext').textContent = 'Add-on found (version ' + String(m.version || '').slice(0, 12) + '). ' + (n ? n + ' movie plan' + (n === 1 ? '' : 's') + ' in it.' : 'No movie plans in it yet.');
       $('ext').className = 'status';
+      const ul = $('saved'); ul.textContent = '';
+      for (const p of (Array.isArray(m.plans) ? m.plans : []).slice(0, 25)) {
+        if (!p || typeof p.title !== 'string') continue;
+        const li = document.createElement('li'), name = document.createElement('span'), rm = document.createElement('button');
+        name.textContent = p.title.slice(0, 120) + (typeof p.rating === 'string' ? ' · ' + p.rating.slice(0, 12) : '');
+        rm.textContent = 'Remove'; rm.type = 'button';
+        rm.addEventListener('click', () => window.postMessage({ source: 'dolphinfilter-site', type: 'remove', title: p.title }, location.origin));
+        li.append(name, rm); ul.appendChild(li);
+      }
+      ul.hidden = !ul.children.length;
       if (blp) show();
     }
     if (m.type === 'saved') {
