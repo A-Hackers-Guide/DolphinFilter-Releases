@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; manifest-src 'none'; worker-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; manifest-src 'none'; worker-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>DolphinFilter: family-friendly movies in your browser</title>
 <link rel="icon" href="icon.png">
@@ -51,7 +51,7 @@
   <section class="card" id="step2">
     <h2><span class="n">2</span> Open a .blp movie plan</h2>
     <p>A <b>.blp</b> file is a movie plan made by DolphinFilter: every bleep and every cover for one movie, lined up for each service. It opens right here in your browser. Nothing is uploaded.</p>
-    <label class="drop" id="drop"><input type="file" id="file" accept=".blp,application/gzip,application/json"><span>Drop a .blp here or click to choose one</span></label>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".blp,.pblp,application/gzip,application/json"><span>Drop a .blp or .pblp here or click to choose one</span></label>
     <p id="err" class="err" hidden></p>
     <div id="plan" hidden>
       <h3 id="title"></h3>
@@ -72,6 +72,7 @@
       <button class="btn ghost" id="share">Share with family</button>
       <button class="btn ghost" id="save">Download</button></div>
       <p id="shared" class="status" hidden></p>
+      <p class="muted small">Plans from the <a href="https://github.com/A-Hackers-Guide/DolphinFilter-Library" rel="noopener">DolphinFilter Library</a> open from a library link too. Library plans hold only timings: no captions, audio or video.</p>
       <p id="sent" class="status" hidden></p>
     </div>
   </section>

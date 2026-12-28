@@ -2423,7 +2423,9 @@
     if (plan.on !== true) return -1;                       // a movie plan is used only once you turn it on for that movie
     PLAN = plan;
     const allowW = new Set((plan.allow && plan.allow.words) || []), allowS = new Set((plan.allow && plan.allow.scenes) || []);
-    d = Object.assign({}, d, { bleeps: (d.bleeps || []).filter((b) => !allowW.has(b.cat)), scenes: (d.scenes || []).filter((x) => !allowS.has(x.kind)) });
+    // a looser strength drops a bleep ONLY where the engines marked it sure (b.ok); older plans go by word type
+    const drop = (b) => (d.sure ? (b.ok || []).includes(plan.rating) : allowW.has(b.cat));
+    d = Object.assign({}, d, { bleeps: (d.bleeps || []).filter((b) => !drop(b)), scenes: (d.scenes || []).filter((x) => !allowS.has(x.kind)) });
     const key = 'blp:' + String(d.title || 'saved').slice(0, 40);
     const so = src(key, 'outside', false);
     so.blp = true;

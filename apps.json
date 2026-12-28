@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.7.1",
-          "buildVersion": "89",
+          "version": "1.8.0",
+          "buildVersion": "91",
           "date": "2026-12-28",
-          "localizedDescription": "Grandma listening reads ahead with the careful speech model, so split-up strong swears are caught on plain video and YouTube-style players.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.1-89/DolphinFilter.ipa",
-          "size": 1689302,
+          "localizedDescription": "Shared plan library: public .pblp plans (timings only, no captions), Share my plans and Online bleeping switches (both off by default), library links on the website, and strength changes that drop a bleep only when the engines are sure. Auto review works on YouTube.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.0-91/DolphinFilter.ipa",
+          "size": 1689390,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.7.1",
+      "version": "1.8.0",
       "versionDate": "2026-12-28",
-      "versionDescription": "Grandma listening reads ahead with the careful speech model, so split-up strong swears are caught on plain video and YouTube-style players.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.1-89/DolphinFilter.ipa",
-      "size": 1689302,
+      "versionDescription": "Shared plan library: public .pblp plans (timings only, no captions), Share my plans and Online bleeping switches (both off by default), library links on the website, and strength changes that drop a bleep only when the engines are sure. Auto review works on YouTube.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.0-91/DolphinFilter.ipa",
+      "size": 1689390,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}

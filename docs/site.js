@@ -19,6 +19,16 @@
     return (d.bleeps || []).every((x) => x && num(x.s) && num(x.e)) && (d.scenes || []).every((x) => x && num(x.s) && num(x.e)) &&
            (d.lines || []).every((x) => x && num(x.s) && num(x.e) && typeof x.text === 'string');
   }
+  // a public plan (.pblp, from the library): timings only, so it plays on the service's own timeline
+  function fromPublic(p) {
+    if (!p || typeof p.title !== 'string' || !Array.isArray(p.bleeps)) return null;
+    const pick = (x, ks) => { const o = {}; for (const k of ks) if (x[k] !== undefined) o[k] = x[k]; return o; };
+    return { format: 'blp', version: 1, title: p.title.slice(0, 200), duration: p.duration, lines: [], sure: 1, platforms: {},
+      bleeps: p.bleeps.map((b) => pick(b, ['s', 'e', 'cat', 'w', 'ok', 'how'])), scenes: (p.scenes || []).map((x) => pick(x, ['s', 'e', 'kind'])),
+      library: typeof p.hash === 'string' ? p.hash.slice(0, 16) : '' };
+  }
+  // a bleep is dropped at a looser strength ONLY where the engines marked it sure (older plans: by word type)
+  const dropped = (d, b, r) => (d.sure ? Array.isArray(b.ok) && b.ok.includes(r) : RATINGS[r].words.includes(b.cat));
   async function readBlp(file) {
     if (file.size > MAX_FILE) throw new Error('That file is too big to be a .blp.');
     const buf = new Uint8Array(await file.arrayBuffer());
@@ -30,6 +40,7 @@
       text = new TextDecoder().decode(await new Blob(parts).arrayBuffer());
     } else text = new TextDecoder().decode(buf);
     let d; try { d = JSON.parse(text); } catch (e) { throw new Error('That file isn\'t a .blp movie plan.'); }
+    if (d && d.format === 'pblp') d = fromPublic(d);
     if (!valid(d)) throw new Error('That file isn\'t a .blp movie plan.');
     return d;
   }
@@ -37,7 +48,7 @@
   function stat(label, value) { const d = document.createElement('div'); d.className = 'stat'; const b = document.createElement('b'); b.textContent = value; d.append(b, label); return d; }
   function show() {
     const r = $('rating').value, allow = RATINGS[r];
-    const bleeps = (blp.bleeps || []).filter((b) => !allow.words.includes(b.cat)), scenes = (blp.scenes || []).filter((x) => !allow.scenes.includes(x.kind));
+    const bleeps = (blp.bleeps || []).filter((b) => !dropped(blp, b, r)), scenes = (blp.scenes || []).filter((x) => !allow.scenes.includes(x.kind));
     const dur = num(blp.duration) && blp.duration > 0 ? blp.duration : Math.max(1, ...(blp.lines || []).map((x) => x.e), ...bleeps.map((x) => x.e));
     $('title').textContent = blp.title;
     const svcs = Object.keys(blp.platforms || {}).map((h) => h.replace(/^www\.|^play\./, '').replace(/\.com$/, ''));
@@ -104,7 +115,7 @@
   function slimPlan() {
     const rating = $('rating').value;
     return {   // only what the add-on needs: no listening data
-      format: 'blp', version: blp.version, title: blp.title, duration: blp.duration,
+      format: 'blp', version: blp.version, title: blp.title, duration: blp.duration, sure: blp.sure ? 1 : undefined,
       lines: blp.lines || [], bleeps: blp.bleeps || [], scenes: blp.scenes || [], platforms: blp.platforms || {},
       plan: { on: true, rating, story: $('story').checked, voice: '', replace: {}, allow: RATINGS[rating] },
     };
@@ -124,8 +135,9 @@
     if (!blp) return;
     const gz = await packed(), bytes = new Uint8Array(await gz.arrayBuffer());
     const site = location.origin + location.pathname;
-    const inLink = bytes.length <= LINK_MAX;
-    const link = inLink ? site + '#blp=' + b64url(bytes) : site;
+    const lib = blp.libId || '';                         // from the library: the link just names it
+    const inLink = !!lib || bytes.length <= LINK_MAX;
+    const link = lib ? site + '#lib=' + lib : inLink ? site + '#blp=' + b64url(bytes) : site;
     const text = 'Watch ' + blp.title + ' with DolphinFilter (swears bleeped). Open ' + link + (inLink ? '' : ' and choose the attached ' + fileName() + '.') +
       ' Sign in to your own streaming account as usual.';
     const file = new File([gz], fileName(), { type: 'application/octet-stream' });
@@ -144,6 +156,19 @@
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
   $('save').addEventListener('click', async () => { if (blp) download(await packed()); });
+  // a library link: "#lib=<title>/<id>" names a public plan in the DolphinFilter Library on GitHub
+  (async () => {
+    const m = /^#lib=([a-z0-9-]{1,80})\/([0-9a-f]{16})$/.exec(location.hash);
+    if (!m) return;
+    let r;
+    try { r = await fetch('https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Library/main/plans/' + m[1] + '/' + m[2] + '.pblp', { credentials: 'omit', referrerPolicy: 'no-referrer' }); }
+    catch (e) { return fail('Couldn\'t reach the library. Try again in a moment.'); }
+    if (!r.ok) return fail('That plan isn\'t in the library (it may be waiting for review).');
+    const b = await r.blob();
+    await open(b);
+    if (blp) blp.libId = m[1] + '/' + m[2];
+    $('step2').scrollIntoView();
+  })();
   // a shared link: the plan is in the address after "#blp=" (checked exactly like a file)
   (async () => {
     const m = /^#blp=([A-Za-z0-9_-]{16,})$/.exec(location.hash);
