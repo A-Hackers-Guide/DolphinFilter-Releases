@@ -8,6 +8,7 @@
     pg: { words: ['minced'], scenes: ['scary'] }, pg13: { words: ['minced', 'insults', 'mild', 'crude'], scenes: ['scary'] },
   };
   const CAT = { strong: 'Strong words', mild: 'Mild words', minced: 'Gosh & darn', insults: 'Insults', lord: "Lord's name", crude: 'Crude', suggestive: 'Suggestive', slurs: 'Slurs' };
+  if (window.top !== window.self) { document.documentElement.textContent = ''; return; }   // never inside another site's frame
   let blp = null, ext = false;
 
   const fail = (msg) => { $('err').textContent = msg; $('err').hidden = false; $('plan').hidden = true; blp = null; };
