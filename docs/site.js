@@ -161,7 +161,11 @@
     const m = /^#lib=([a-z0-9-]{1,80})\/([0-9a-f]{16})$/.exec(location.hash);
     if (!m) return;
     let r;
-    try { r = await fetch('https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Library/main/plans/' + m[1] + '/' + m[2] + '.pblp', { credentials: 'omit', referrerPolicy: 'no-referrer' }); }
+    try {
+      const path = '/plans/' + m[1] + '/' + m[2] + '.pblp', opt = { credentials: 'omit', referrerPolicy: 'no-referrer' };
+      r = await fetch('https://a-hackers-guide.github.io/DolphinFilter-Library' + path, opt).catch(() => null);
+      if (!r || !r.ok) r = await fetch('https://raw.githubusercontent.com/A-Hackers-Guide/DolphinFilter-Library/main' + path, opt);
+    }
     catch (e) { return fail('Couldn\'t reach the library. Try again in a moment.'); }
     if (!r.ok) return fail('That plan isn\'t in the library (it may be waiting for review).');
     const b = await r.blob();

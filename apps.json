@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.8.0",
-          "buildVersion": "91",
+          "version": "1.8.1",
+          "buildVersion": "92",
           "date": "2026-12-28",
-          "localizedDescription": "Shared plan library: public .pblp plans (timings only, no captions), Share my plans and Online bleeping switches (both off by default), library links on the website, and strength changes that drop a bleep only when the engines are sure. Auto review works on YouTube.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.0-91/DolphinFilter.ipa",
-          "size": 1689390,
+          "localizedDescription": "Share plans from your own GitHub account (Auto review \u203a Shared plan library). Your 24 plans are in the DolphinFilter Library. SideHub: Add to SideHub and Install in SideHub buttons on the website. Update checks and the library now load from GitHub Pages.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.1-92/DolphinFilter.ipa",
+          "size": 1689054,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.8.0",
+      "version": "1.8.1",
       "versionDate": "2026-12-28",
-      "versionDescription": "Shared plan library: public .pblp plans (timings only, no captions), Share my plans and Online bleeping switches (both off by default), library links on the website, and strength changes that drop a bleep only when the engines are sure. Auto review works on YouTube.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.0-91/DolphinFilter.ipa",
-      "size": 1689390,
+      "versionDescription": "Share plans from your own GitHub account (Auto review \u203a Shared plan library). Your 24 plans are in the DolphinFilter Library. SideHub: Add to SideHub and Install in SideHub buttons on the website. Update checks and the library now load from GitHub Pages.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.1-92/DolphinFilter.ipa",
+      "size": 1689054,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
