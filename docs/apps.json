@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.8.1",
-          "buildVersion": "92",
+          "version": "1.8.2",
+          "buildVersion": "94",
           "date": "2026-12-28",
-          "localizedDescription": "Share plans from your own GitHub account (Auto review \u203a Shared plan library). Your 24 plans are in the DolphinFilter Library. SideHub: Add to SideHub and Install in SideHub buttons on the website. Update checks and the library now load from GitHub Pages.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.1-92/DolphinFilter.ipa",
-          "size": 1689054,
+          "localizedDescription": "iPhone opens .pblp public plans from the DolphinFilter Library.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.2-94/DolphinFilter.ipa",
+          "size": 1692147,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.8.1",
+      "version": "1.8.2",
       "versionDate": "2026-12-28",
-      "versionDescription": "Share plans from your own GitHub account (Auto review \u203a Shared plan library). Your 24 plans are in the DolphinFilter Library. SideHub: Add to SideHub and Install in SideHub buttons on the website. Update checks and the library now load from GitHub Pages.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.1-92/DolphinFilter.ipa",
-      "size": 1689054,
+      "versionDescription": "iPhone opens .pblp public plans from the DolphinFilter Library.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.2-94/DolphinFilter.ipa",
+      "size": 1692147,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
