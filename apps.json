@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.6.0",
-          "buildVersion": "83",
+          "version": "1.7.0",
+          "buildVersion": "86",
           "date": "2026-12-28",
-          "localizedDescription": "TV episodes by name in the review queue (\"Loki S2 E1\"), the next episode of the same show opens correctly, reviews stop when a service autoplays the next title, captions-only reviews finish in minutes when listening isn't allowed, exact-title subtitles, backups before a plan is replaced, no more freezes, Import/Share .blp, 'Something got through' on Mac, iPhone and the browser add-on.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.6.0-83/DolphinFilter.ipa",
-          "size": 1688913,
+          "localizedDescription": "Browser add-on for Safari and Firefox (plus Chrome, Edge, Brave, Arc, Opera, Vivaldi). Share with family: text a link that carries the movie plan (or attaches the .blp); everyone watches on their own account. Covers only for sex scenes and graphic pictures: fighting is fine, every swear is still bleeped. The engine no longer crashes on overlapping video checks and restarts itself if it ever stops.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.0-86/DolphinFilter.ipa",
+          "size": 1689297,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "versionDate": "2026-12-28",
-      "versionDescription": "TV episodes by name in the review queue (\"Loki S2 E1\"), the next episode of the same show opens correctly, reviews stop when a service autoplays the next title, captions-only reviews finish in minutes when listening isn't allowed, exact-title subtitles, backups before a plan is replaced, no more freezes, Import/Share .blp, 'Something got through' on Mac, iPhone and the browser add-on.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.6.0-83/DolphinFilter.ipa",
-      "size": 1688913,
+      "versionDescription": "Browser add-on for Safari and Firefox (plus Chrome, Edge, Brave, Arc, Opera, Vivaldi). Share with family: text a link that carries the movie plan (or attaches the .blp); everyone watches on their own account. Covers only for sex scenes and graphic pictures: fighting is fine, every swear is still bleeped. The engine no longer crashes on overlapping video checks and restarts itself if it ever stops.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.7.0-86/DolphinFilter.ipa",
+      "size": 1689297,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}

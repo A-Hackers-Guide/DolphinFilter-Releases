@@ -224,7 +224,7 @@
   // Captions for the deaf describe sounds: use them to see scenes coming (works even when the picture is locked)
   const SDH = {
     scary: /\[[^\]]*\b(scream\w*|shriek\w*|screech\w*|gunshots?|gunfire|gun\s*fires?|explosions?|explodes|growl\w*|snarl\w*|roar\w*|ominous|eerie|creepy|suspenseful|sinister|horror|terrified|blood-?curdling|wail\w*|sobbing\s+hysterically|bones?\s+crack\w*|stab\w*|slash\w*|thud\w*|jump\s*scare|monster|demonic|chainsaw)\b[^\]]*\]/i,
-    sexual: /\[[^\]]*\b(moan(?:s|ing)?|pant(?:s|ing)|sexual|orgasm\w*|sex|thrust\w*|bed\s*creak\w*|passionate(?:ly)?\s+kiss\w*|making\s+love|grunting\s+rhythmically|kissing\s+(?:loudly|passionately))\b[^\]]*\]|\([^)]*\b(moan(?:s|ing)?|panting|sexual|orgasm\w*)\b[^)]*\)/i,
+    sexual: /\[[^\]]*\b(moan(?:s|ing)?|sexual|orgasm\w*|sex|thrust\w*|bed\s*creak\w*|passionate(?:ly)?\s+kiss\w*|making\s+love|grunting\s+rhythmically|kissing\s+(?:loudly|passionately))\b[^\]]*\]|\([^)]*\b(moan(?:s|ing)?|sexual|orgasm\w*)\b[^)]*\)/i,
     gore: /\[[^\]]*\b(bones?\s+(?:crunch|crack|snap)\w*|flesh\s+(?:tear|rip)\w*|squelch\w*|gor(?:e|y)|dismember\w*|decapitat\w*|entrails|intestines|gushing\s+blood|blood\s+(?:spurt|splatter|gush)\w*|skin\s+rip\w*)\b[^\]]*\]/i,
   };
   S.autoScenes = [];
@@ -1708,10 +1708,11 @@
       const g = CUT.g.get(m);
       if (g && why !== 'other') {                 // voice cut instead of a mute
         cutSet(g, on);
+        try { m.toggleAttribute('data-dfw-quiet', !!on); } catch (e) {}   // lets tests see the cut
         if (m.muted && prevMuted.has(m) && !on) { const p = prevMuted.get(m); m.muted = p.muted; prevMuted.delete(m); }
         continue;
       }
-      if (g && !on) cutSet(g, false);
+      if (g && !on) { cutSet(g, false); try { m.removeAttribute('data-dfw-quiet'); } catch (e) {} }
       if (on) {
         if (!prevMuted.has(m)) prevMuted.set(m, { muted: m.muted, vol: m.volume });
         m.muted = true;
@@ -2545,7 +2546,7 @@
     if (!CFG.liveSounds) return;
     const recent = LIVE.snd.filter((x) => t - x.t < 1.6);
     const intimate = recent.length >= 2 && recent.every((x) => x.score > 0.6);
-    const scary = CFG.grandma && recent.length >= 1 && recent.some((x) => (x.scary || 0) > 0.5);
+    const scary = (CFG.autoKinds || []).includes('scary') && recent.length >= 1 && recent.some((x) => (x.scary || 0) > 0.5);
     const gore = (CFG.autoKinds || []).includes('gore') && recent.length >= 2 && recent.every((x) => x.gore > 0.75);
     if (!intimate && !gore && !scary) return;
     const kind = intimate ? 'sexual' : gore ? 'gore' : 'scary';

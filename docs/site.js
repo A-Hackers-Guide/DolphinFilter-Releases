@@ -114,14 +114,47 @@
     window.postMessage({ source: 'dolphinfilter-site', type: 'save', blp: slimPlan() }, location.origin);
   });
   // a copy with your choices, packed the same way the app packs it, to send to family and friends
-  $('save').addEventListener('click', async () => {
+  const packed = async () => new Response(new Blob([JSON.stringify(slimPlan())]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  const fileName = () => (blp.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'movie') + '.blp';
+  const b64url = (bytes) => { let t = ''; for (let i = 0; i < bytes.length; i += 0x8000) t += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const LINK_MAX = 24 * 1024;      // small plans (an episode) ride inside the link itself; bigger ones go along as the file
+  // Share: the plan travels in the message. Small ones inside the link after "#" (never sent to any server),
+  // bigger ones as the attached .blp. Each person watches on their own account.
+  $('share').addEventListener('click', async () => {
     if (!blp) return;
-    const gz = new Blob([JSON.stringify(slimPlan())]).stream().pipeThrough(new CompressionStream('gzip'));
-    const url = URL.createObjectURL(await new Response(gz).blob());
-    const a = document.createElement('a'); a.href = url;
-    a.download = (blp.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'movie') + '.blp';
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    const gz = await packed(), bytes = new Uint8Array(await gz.arrayBuffer());
+    const site = location.origin + location.pathname;
+    const inLink = bytes.length <= LINK_MAX;
+    const link = inLink ? site + '#blp=' + b64url(bytes) : site;
+    const text = 'Watch ' + blp.title + ' with DolphinFilter (swears bleeped). Open ' + link + (inLink ? '' : ' and choose the attached ' + fileName() + '.') +
+      ' Sign in to your own streaming account as usual.';
+    const file = new File([gz], fileName(), { type: 'application/octet-stream' });
+    const msg = $('shared'); msg.hidden = false; msg.className = 'status';
+    try {
+      if (!inLink && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ title: blp.title, text, files: [file] }); msg.textContent = 'Shared.'; return; }
+      if (navigator.share) { await navigator.share({ title: blp.title, text }); msg.textContent = inLink ? 'Shared.' : 'Shared the link. Also send the downloaded file.'; if (!inLink) download(gz); return; }
+    } catch (e) { if (e && e.name === 'AbortError') { msg.hidden = true; return; } }
+    try { await navigator.clipboard.writeText(text); msg.textContent = 'Message copied: paste it into a text' + (inLink ? '.' : ', and attach the downloaded file.'); }
+    catch (e) { msg.textContent = 'Copy this: ' + text.slice(0, 300); }
+    if (!inLink) download(gz);
   });
+  function download(blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = fileName();
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+  $('save').addEventListener('click', async () => { if (blp) download(await packed()); });
+  // a shared link: the plan is in the address after "#blp=" (checked exactly like a file)
+  (async () => {
+    const m = /^#blp=([A-Za-z0-9_-]{16,})$/.exec(location.hash);
+    if (!m || m[1].length > 4 * LINK_MAX) return;
+    let bytes;
+    try { const t = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')); bytes = Uint8Array.from(t, (c) => c.charCodeAt(0)); }
+    catch (e) { return fail('That link is broken. Ask for the .blp file instead.'); }
+    await open(new Blob([bytes]));
+    history.replaceState(null, '', location.pathname);   // the plan stays in this page, not in the address bar
+    $('step2').scrollIntoView();
+  })();
   window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin);
   setTimeout(() => window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin), 1200);
 })();

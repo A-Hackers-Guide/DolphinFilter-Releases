@@ -20,11 +20,20 @@
     <h2><span class="n">1</span> Get DolphinFilter</h2>
     <div class="grid">
       <div><h3>In your browser</h3>
-        <p>Chrome, Edge, Brave or Arc.</p>
-        <a class="btn" href="https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest/download/DolphinFilter-browser.zip" rel="noopener noreferrer">Download the add-on</a>
-        <details><summary>How to add it</summary>
-          <ol><li>Unzip the file.</li><li>Open <code>chrome://extensions</code> and turn on <b>Developer mode</b>.</li>
-          <li>Click <b>Load unpacked</b> and pick the unzipped folder.</li><li>Come back to this page.</li></ol></details>
+        <p>Pick yours. Then come back to this page.</p>
+        <details><summary>Chrome, Edge, Brave, Arc, Opera or Vivaldi</summary>
+          <a class="btn" href="https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest/download/DolphinFilter-browser.zip" rel="noopener noreferrer">Download the add-on</a>
+          <ol><li>Unzip it and keep the folder (for example in Documents).</li><li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>) and turn on <b>Developer mode</b>.</li>
+          <li>Click <b>Load unpacked</b> and pick the folder.</li><li>Pin the dolphin from the puzzle-piece menu.</li></ol></details>
+        <details><summary>Safari (Mac)</summary>
+          <a class="btn" href="https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest/download/DolphinFilter-Safari.zip" rel="noopener noreferrer">Download for Safari</a>
+          <ol><li>Unzip it and move <b>DolphinFilter for Safari</b> to Applications. Open it once (on a Mac other than the one that built it: right-click it, choose Open).</li>
+          <li>In Safari: <b>Settings › Extensions</b>, turn on <b>DolphinFilter</b>, and allow it on your streaming sites and this page.</li>
+          <li>If it isn't listed: <b>Settings › Advanced › Show features for web developers</b>, then <b>Develop › Allow Unsigned Extensions</b> (Safari asks again after each restart).</li></ol></details>
+        <details><summary>Firefox</summary>
+          <a class="btn" href="https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest/download/DolphinFilter-Firefox.zip" rel="noopener noreferrer">Download for Firefox</a>
+          <ol><li>Open <code>about:debugging#/runtime/this-firefox</code>.</li><li>Click <b>Load Temporary Add-on</b> and pick the downloaded zip.</li>
+          <li>Firefox removes it when it quits, so do this once per session (it needs Firefox 128 or newer).</li></ol></details>
         <p id="ext" class="status off">Add-on not found on this browser yet.</p>
         <ul id="saved" class="saved" hidden></ul>
       </div>
@@ -60,7 +69,9 @@
       <label class="row"><input type="checkbox" id="story" checked> Show a short note about what happens under a cover, so the story still makes sense</label>
       <details id="momentsBox"><summary>Every moment in this plan</summary><ol id="moments" class="moments"></ol></details>
       <div class="actions"><button class="btn" id="send" disabled>Use this plan in my browser</button>
-      <button class="btn ghost" id="save">Download to share</button></div>
+      <button class="btn ghost" id="share">Share with family</button>
+      <button class="btn ghost" id="save">Download</button></div>
+      <p id="shared" class="status" hidden></p>
       <p id="sent" class="status" hidden></p>
     </div>
   </section>
