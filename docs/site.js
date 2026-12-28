@@ -1,0 +1,99 @@
+// DolphinFilter website: reads a .blp inside this page and hands it to your own add-on. Nothing is uploaded anywhere.
+'use strict';
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const MAX_FILE = 20 * 1024 * 1024, MAX_JSON = 60 * 1024 * 1024;
+  const RATINGS = {   // the same levels as the Mac app: what each one lets through
+    grandma: { words: [], scenes: [] }, g: { words: [], scenes: [] },
+    pg: { words: ['minced'], scenes: ['scary'] }, pg13: { words: ['minced', 'insults', 'mild', 'crude'], scenes: ['scary'] },
+  };
+  const CAT = { strong: 'Strong words', mild: 'Mild words', minced: 'Gosh & darn', insults: 'Insults', lord: "Lord's name", crude: 'Crude', suggestive: 'Suggestive', slurs: 'Slurs' };
+  let blp = null, ext = false;
+
+  const fail = (msg) => { $('err').textContent = msg; $('err').hidden = false; $('plan').hidden = true; blp = null; };
+  const num = (x) => typeof x === 'number' && isFinite(x);
+  function valid(d) {
+    if (!d || typeof d !== 'object' || d.format !== 'blp' || typeof d.title !== 'string' || !d.title.trim()) return false;
+    for (const k of ['bleeps', 'scenes', 'lines']) if (d[k] != null && !Array.isArray(d[k])) return false;
+    return (d.bleeps || []).every((x) => x && num(x.s) && num(x.e)) && (d.scenes || []).every((x) => x && num(x.s) && num(x.e)) &&
+           (d.lines || []).every((x) => x && num(x.s) && num(x.e) && typeof x.text === 'string');
+  }
+  async function readBlp(file) {
+    if (file.size > MAX_FILE) throw new Error('That file is too big to be a .blp.');
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let text;
+    if (buf[0] === 0x1f && buf[1] === 0x8b) {          // gzip: unpacked here, with a size limit
+      const rd = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+      const parts = []; let n = 0;
+      for (;;) { const { done, value } = await rd.read(); if (done) break; n += value.length; if (n > MAX_JSON) throw new Error('That file unpacks too big.'); parts.push(value); }
+      text = new TextDecoder().decode(await new Blob(parts).arrayBuffer());
+    } else text = new TextDecoder().decode(buf);
+    let d; try { d = JSON.parse(text); } catch (e) { throw new Error('That file isn\'t a .blp movie plan.'); }
+    if (!valid(d)) throw new Error('That file isn\'t a .blp movie plan.');
+    return d;
+  }
+  const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? h + 'h ' + m + 'm' : m + 'm'; };
+  function stat(label, value) { const d = document.createElement('div'); d.className = 'stat'; const b = document.createElement('b'); b.textContent = value; d.append(b, label); return d; }
+  function show() {
+    const r = $('rating').value, allow = RATINGS[r];
+    const bleeps = (blp.bleeps || []).filter((b) => !allow.words.includes(b.cat)), scenes = (blp.scenes || []).filter((x) => !allow.scenes.includes(x.kind));
+    const dur = num(blp.duration) && blp.duration > 0 ? blp.duration : Math.max(1, ...(blp.lines || []).map((x) => x.e), ...bleeps.map((x) => x.e));
+    $('title').textContent = blp.title;
+    const svcs = Object.keys(blp.platforms || {}).map((h) => h.replace(/^www\.|^play\./, '').replace(/\.com$/, ''));
+    $('meta').textContent = clock(dur) + ' · ' + (blp.lines || []).length + ' caption lines' + (svcs.length ? ' · lined up for ' + svcs.join(', ') : '') +
+      (Array.isArray(blp.made_by) && blp.made_by.length ? ' · made by ' + blp.made_by.filter((x) => typeof x === 'string').join(', ') : '');
+    const st = $('stats'); st.textContent = '';
+    st.append(stat('bleeps', bleeps.length), stat('covered spots', scenes.length));
+    const cats = {}; for (const b of bleeps) cats[b.cat] = (cats[b.cat] || 0) + 1;
+    for (const [k, v] of Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 6)) st.append(stat(CAT[k] || k, v));
+    const bar = $('bar'); bar.textContent = '';
+    for (const b of bleeps) { const i = document.createElement('i'); i.className = 'b'; i.style.left = (100 * b.s / dur).toFixed(3) + '%'; i.style.width = Math.max(0.15, 100 * (b.e - b.s) / dur).toFixed(3) + '%'; bar.appendChild(i); }
+    for (const c of scenes) { const i = document.createElement('i'); i.className = 'c'; i.style.left = (100 * c.s / dur).toFixed(3) + '%'; i.style.width = Math.max(0.2, 100 * (c.e - c.s) / dur).toFixed(3) + '%'; bar.appendChild(i); }
+    $('plan').hidden = false; $('err').hidden = true; $('sent').hidden = true;
+    $('send').disabled = !ext;
+    $('send').textContent = ext ? 'Use this plan in my browser' : 'Add the add-on first (step 1)';
+  }
+  async function open(file) {
+    try { blp = await readBlp(file); } catch (e) { return fail(e.message || 'Couldn\'t read that file.'); }
+    const r = blp.plan && RATINGS[blp.plan.rating] ? blp.plan.rating : 'pg13';
+    $('rating').value = r; $('story').checked = !(blp.plan && blp.plan.story === false);
+    show();
+  }
+  $('file').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) open(f); });
+  const drop = $('drop');
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files && e.dataTransfer.files[0]; if (f) open(f); });
+  $('rating').addEventListener('change', () => blp && show());
+
+  // the add-on answers on this page only (its bridge runs on this site and nowhere else)
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || e.origin !== location.origin) return;
+    const m = e.data;
+    if (!m || m.source !== 'dolphinfilter-extension') return;
+    if (m.type === 'hello') {
+      ext = true;
+      const n = Array.isArray(m.plans) ? m.plans.length : 0;
+      $('ext').textContent = 'Add-on found (version ' + String(m.version || '').slice(0, 12) + '). ' + (n ? n + ' movie plan' + (n === 1 ? '' : 's') + ' in it.' : 'No movie plans in it yet.');
+      $('ext').className = 'status';
+      if (blp) show();
+    }
+    if (m.type === 'saved') {
+      $('sent').hidden = false;
+      $('sent').className = m.ok ? 'status' : 'status off';
+      $('sent').textContent = m.ok ? 'Done. Open ' + blp.title + ' on your streaming service and press play: the plan starts by itself.' : 'Couldn\'t add it: ' + String(m.error || '').slice(0, 120);
+    }
+  });
+  $('send').addEventListener('click', () => {
+    if (!blp || !ext) return;
+    const rating = $('rating').value;
+    const slim = {   // only what the add-on needs: no listening data
+      format: 'blp', version: blp.version, title: blp.title, duration: blp.duration,
+      lines: blp.lines || [], bleeps: blp.bleeps || [], scenes: blp.scenes || [], platforms: blp.platforms || {},
+      plan: { on: true, rating, story: $('story').checked, voice: '', replace: {}, allow: RATINGS[rating] },
+    };
+    window.postMessage({ source: 'dolphinfilter-site', type: 'save', blp: slim }, location.origin);
+  });
+  window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin);
+  setTimeout(() => window.postMessage({ source: 'dolphinfilter-site', type: 'ping' }, location.origin), 1200);
+})();

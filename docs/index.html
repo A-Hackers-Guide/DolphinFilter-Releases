@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; manifest-src 'none'; worker-src 'none'">
+<meta name="referrer" content="no-referrer">
+<title>DolphinFilter: family-friendly movies in your browser</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="hero">
+  <img src="icon.png" alt="" width="96" height="96">
+  <h1>DolphinFilter</h1>
+  <p>Bad words become dolphin chirps. Scenes you don't want get a dolphin cover. On the streaming sites you already use.</p>
+</header>
+<main>
+  <section class="card" id="step1">
+    <h2><span class="n">1</span> Get DolphinFilter</h2>
+    <div class="grid">
+      <div><h3>In your browser</h3>
+        <p>Chrome, Edge, Brave or Arc.</p>
+        <a class="btn" href="https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest/download/DolphinFilter-browser.zip" rel="noopener noreferrer">Download the add-on</a>
+        <details><summary>How to add it</summary>
+          <ol><li>Unzip the file.</li><li>Open <code>chrome://extensions</code> and turn on <b>Developer mode</b>.</li>
+          <li>Click <b>Load unpacked</b> and pick the unzipped folder.</li><li>Come back to this page.</li></ol></details>
+        <p id="ext" class="status off">Add-on not found on this browser yet.</p>
+      </div>
+      <div><h3>On a Mac</h3>
+        <p>The full app: it also listens and looks, makes .blp files, and works on any site.</p>
+        <a class="btn ghost" href="https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/latest" rel="noopener noreferrer">Download for Mac</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="step2">
+    <h2><span class="n">2</span> Open a .blp movie plan</h2>
+    <p>A <b>.blp</b> file is a movie plan made by DolphinFilter: every bleep and every cover for one movie, lined up for each service. It opens right here in your browser. Nothing is uploaded.</p>
+    <label class="drop" id="drop"><input type="file" id="file" accept=".blp,application/gzip,application/json"><span>Drop a .blp here or click to choose one</span></label>
+    <p id="err" class="err" hidden></p>
+    <div id="plan" hidden>
+      <h3 id="title"></h3>
+      <p id="meta" class="muted"></p>
+      <div class="stats" id="stats"></div>
+      <div class="bar" id="bar" title="Where the dolphins are in the movie"></div>
+      <p class="muted small">Bar: blue = a bleep, orange = a cover.</p>
+      <label class="row">How strict
+        <select id="rating">
+          <option value="grandma">Grandma: everything bleeped and covered</option>
+          <option value="g">G</option>
+          <option value="pg">PG: lets mild words like "gosh" and scary scenes through</option>
+          <option value="pg13">PG-13: also lets insults and crude words through</option>
+        </select></label>
+      <label class="row"><input type="checkbox" id="story" checked> Show a short note about what happens under a cover, so the story still makes sense</label>
+      <button class="btn" id="send" disabled>Use this plan in my browser</button>
+      <p id="sent" class="status" hidden></p>
+    </div>
+  </section>
+
+  <section class="card" id="step3">
+    <h2><span class="n">3</span> Watch</h2>
+    <p>Sign in on the service's own site, like always. DolphinFilter never sees your password or account. Turn on <b>CC / subtitles</b> in the player: the dolphins read ahead in the captions.</p>
+    <div class="services">
+      <a class="svc" href="https://www.disneyplus.com/" rel="noopener noreferrer" target="_blank">Disney+</a>
+      <a class="svc" href="https://www.netflix.com/" rel="noopener noreferrer" target="_blank">Netflix</a>
+      <a class="svc" href="https://www.hulu.com/" rel="noopener noreferrer" target="_blank">Hulu</a>
+      <a class="svc" href="https://play.max.com/" rel="noopener noreferrer" target="_blank">Max</a>
+      <a class="svc" href="https://www.primevideo.com/" rel="noopener noreferrer" target="_blank">Prime Video</a>
+      <a class="svc" href="https://www.peacocktv.com/" rel="noopener noreferrer" target="_blank">Peacock</a>
+      <a class="svc" href="https://www.paramountplus.com/" rel="noopener noreferrer" target="_blank">Paramount+</a>
+      <a class="svc" href="https://www.youtube.com/" rel="noopener noreferrer" target="_blank">YouTube</a>
+    </div>
+    <p class="muted small">Watching on the TV? Use Screen Mirroring (or plug in), not the player's AirPlay or Cast button: those send the show straight to the TV, unfiltered.</p>
+  </section>
+
+  <section class="card">
+    <h2>Safe by design</h2>
+    <ul>
+      <li>This site is plain files: no accounts, no sign-in, no server, no cookies, no tracking, no ads.</li>
+      <li>Your .blp is read inside this page and handed only to your own add-on. It is never uploaded.</li>
+      <li>The add-on never reads passwords and never breaks DRM. It only turns the sound down for a moment and draws a cover.</li>
+      <li>No outside scripts or fonts are loaded, and the page is locked so it can't load any.</li>
+    </ul>
+  </section>
+</main>
+<footer><p>DolphinFilter · <a href="https://github.com/A-Hackers-Guide/DolphinFilter-Releases" rel="noopener noreferrer">Downloads and source of this site</a></p></footer>
+<script src="site.js"></script>
+</body>
+</html>
