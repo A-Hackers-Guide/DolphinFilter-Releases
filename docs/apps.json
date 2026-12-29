@@ -18,20 +18,20 @@
       "screenshotURLs": [],
       "versions": [
         {
-          "version": "1.8.4",
-          "buildVersion": "98",
-          "date": "2026-12-28",
-          "localizedDescription": "Copy link: generates a library link (uploads, the library checks it in about 30 seconds, then copies). The link opens a share page on the website: pick how strict, then Sign in and watch opens the movie on its own service. Auto review and the add-on now cover every streaming service on the Watch screen.",
-          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.4-98/DolphinFilter.ipa",
-          "size": 1693487,
+          "version": "1.8.5",
+          "buildVersion": "99",
+          "date": "2026-12-29",
+          "localizedDescription": "Auto review works on all 64 video services (MUBI, Kanopy, Angel Studios, Hallmark+, Criterion, Vimeo and more). The review queue now searches every movie and TV service you're signed in to. Paste a link from any service to review that exact title. Share links, the add-on and Kids mode know the new services.",
+          "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.5-99/DolphinFilter.ipa",
+          "size": 1693588,
           "minOSVersion": "17.0"
         }
       ],
-      "version": "1.8.4",
-      "versionDate": "2026-12-28",
-      "versionDescription": "Copy link: generates a library link (uploads, the library checks it in about 30 seconds, then copies). The link opens a share page on the website: pick how strict, then Sign in and watch opens the movie on its own service. Auto review and the add-on now cover every streaming service on the Watch screen.",
-      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.4-98/DolphinFilter.ipa",
-      "size": 1693487,
+      "version": "1.8.5",
+      "versionDate": "2026-12-29",
+      "versionDescription": "Auto review works on all 64 video services (MUBI, Kanopy, Angel Studios, Hallmark+, Criterion, Vimeo and more). The review queue now searches every movie and TV service you're signed in to. Paste a link from any service to review that exact title. Share links, the add-on and Kids mode know the new services.",
+      "downloadURL": "https://github.com/A-Hackers-Guide/DolphinFilter-Releases/releases/download/v1.8.5-99/DolphinFilter.ipa",
+      "size": 1693588,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}
